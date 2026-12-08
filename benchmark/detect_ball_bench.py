@@ -1,29 +1,15 @@
 #!/usr/bin/env python3
 """
-detect_ball_bench.py - Version benchmark étendue de detect_ball.py avec horodatage
-complet par étage, mode séquentiel ou parallélisé (--pipelined), télémétrie
-multi-plateformes et journalisation puissance/opérateurs pour Raspberry Pi 4,
-Raspberry Pi 5 (+ Hailo), et NVIDIA Jetson Orin.
-
-Le prétraitement est fait ICI (et pas par la librairie) pour qu'il soit
-strictement identique sur toutes les plateformes :
-    1. letterbox : redimensionnement en conservant le ratio (cv2.INTER_LINEAR),
-       padding centré gris (114,114,114) jusqu'à imgsz x imgsz
-    2. BGR -> RGB
-    3. backends float : /255 -> float32 (ou float16 si modèle FP16), NCHW (1,3,H,W)
-       backend Hailo  : uint8 NHWC (1,H,W,3), normalisation intégrée au HEF
-Ces paramètres sont écrits dans <out>.meta.json.
-
-Backends :
-    ultralytics : .pt, .onnx, dossier *_ncnn_model, .engine (TensorRT) via AutoBackend
-    onnx        : onnxruntime direct (CPU / CUDA / TensorRT EP)
-    hailo       : HailoRT (hailo_platform), fichier .hef
-
-Sources :
-    --source video.mp4      flux enregistré rejoué (mode benchmark)
-    --source /path/to/imgs  dossier d'images annotées (évaluation précision / mAP)
-    --source 0              webcam USB (OpenCV)
-    --source picam          caméra CSI via Picamera2 (étape capteur RPi 4/5)
+detect_ball_bench.py - Pipeline de benchmark conforme à protocol.md :
+  - Pré-processing figé : niveaux de gris -> letterbox -> filtre passe-haut (Laplacien)
+    -> normalisation -> réplication 3 canaux si requis (même OpenCV & threads).
+  - Boucle séquentielle par défaut ("une image en vol", politique "dernière image") ;
+    option --pipelined disponible séparément pour tester le débit.
+  - Chargement des séquences rejouées en RAM pour éviter les effets disque.
+  - Horodates t1 -> t4, règle de confirmation sur N images consécutives et envoi d'alerte
+    (UDP ou MQTT) vers le récepteur (qui mesure t0 -> t5 sur une horloge commune).
+  - Phase de warmup conservée et taguée ("warmup") jusqu'à stabilisation sur 60 s
+    (pente T° < 0.5 °C/min, FPS à +/- 2 %, pas de nouvel événement bit 3 / 0x8).
 """
 
 from __future__ import annotations
@@ -35,10 +21,12 @@ import json
 import os
 import platform
 import queue
+import socket
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from collections import deque
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -49,28 +37,22 @@ if _BENCH_DIR not in sys.path:
 
 try:
     from hardware_monitor import HardwareMonitor, max_rss_mb
-except ImportError:  # pragma: no cover
+except ImportError:
     HardwareMonitor = None  # type: ignore
 
     def max_rss_mb() -> Any:
         try:
             import resource
 
-            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+            return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 3)
         except ImportError:
             return ""
 
-
 try:
     from power_logger import PowerRecorder, compute_energy_metrics
-except ImportError:  # pragma: no cover
+except ImportError:
     PowerRecorder = None  # type: ignore
     compute_energy_metrics = None  # type: ignore
-
-try:
-    from op_coverage import inspect_model
-except ImportError:  # pragma: no cover
-    inspect_model = None  # type: ignore
 
 PAD_VALUE = 114
 INTERP = cv2.INTER_LINEAR
@@ -79,65 +61,82 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 
 
 # --------------------------------------------------------------------------
-# Prétraitement
+# Pré-processing : niveaux de gris -> letterbox -> filtre passe-haut -> norm -> 3 canaux
 # --------------------------------------------------------------------------
-def letterbox(img_bgr: np.ndarray, size: int) -> Tuple[np.ndarray, float, Tuple[int, int]]:
-    """Redimensionne en gardant le ratio et ajoute un padding centré.
-    Renvoie l'image (size x size, BGR uint8), le facteur d'échelle et le padding (px, py)."""
-    h, w = img_bgr.shape[:2]
+def letterbox_gray(img_bgr: np.ndarray, size: int) -> Tuple[np.ndarray, float, Tuple[int, int]]:
+    """Convertit en niveaux de gris, redimensionne en gardant le ratio et ajoute un padding centré."""
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    h, w = gray.shape[:2]
     r = min(size / h, size / w)
     nw, nh = int(round(w * r)), int(round(h * r))
     if (nw, nh) != (w, h):
-        img_bgr = cv2.resize(img_bgr, (nw, nh), interpolation=INTERP)
-    px, py = (size - nw) / 2, (size - nh) / 2
+        gray = cv2.resize(gray, (nw, nh), interpolation=INTERP)
+    px, py = (size - nw) / 2.0, (size - nh) / 2.0
     top, bottom = int(round(py - 0.1)), int(round(py + 0.1))
     left, right = int(round(px - 0.1)), int(round(px + 0.1))
     out = cv2.copyMakeBorder(
-        img_bgr,
+        gray,
         top,
         bottom,
         left,
         right,
         cv2.BORDER_CONSTANT,
-        value=(PAD_VALUE,) * 3,
+        value=PAD_VALUE,
     )
     return out, r, (left, top)
 
 
+def highpass_filter(gray_lb: np.ndarray, ksize: int = 3) -> np.ndarray:
+    """Filtre passe-haut Laplacien normalisé en uint8 [0, 255] sur image en niveaux de gris."""
+    lap = cv2.Laplacian(gray_lb, ddepth=cv2.CV_32F, ksize=ksize)
+    lap_abs = np.abs(lap)
+    max_val = float(lap_abs.max())
+    if max_val > 1e-6:
+        norm_u8 = np.clip((lap_abs / max_val) * 255.0, 0.0, 255.0).astype(np.uint8)
+    else:
+        norm_u8 = np.zeros_like(gray_lb, dtype=np.uint8)
+    return norm_u8
+
+
 def preprocess(
-    img_bgr: np.ndarray, size: int, layout: str
+    img_bgr: np.ndarray,
+    size: int,
+    layout: str,
+    hp_ksize: int = 3,
+    replicate_3ch: bool = True,
 ) -> Tuple[np.ndarray, float, Tuple[int, int]]:
     """layout = 'nchw_float', 'nchw_float16' ou 'nhwc_uint8' (Hailo)."""
-    lb, r, pad = letterbox(img_bgr, size)
-    rgb = cv2.cvtColor(lb, cv2.COLOR_BGR2RGB)
+    lb, r, pad = letterbox_gray(img_bgr, size)
+    hp = highpass_filter(lb, ksize=hp_ksize)  # (H, W) uint8 normalisé [0, 255]
+
+    if replicate_3ch:
+        img_3ch = np.repeat(hp[:, :, None], 3, axis=2)  # (H, W, 3)
+    else:
+        img_3ch = hp[:, :, None]
+
     if layout == "nhwc_uint8":
-        x = np.ascontiguousarray(rgb[None])  # (1,H,W,3) uint8
+        x = np.ascontiguousarray(img_3ch[None], dtype=np.uint8)
     elif layout == "nchw_float16":
-        x = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
+        x = np.ascontiguousarray(img_3ch.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
         x = x.astype(np.float16)
     else:
-        x = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
+        x = np.ascontiguousarray(img_3ch.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
     return x, r, pad
 
 
 # --------------------------------------------------------------------------
-# Post-traitement
+# Post-traitement, règle de confirmation et émission d'alerte (t3 -> t4)
 # --------------------------------------------------------------------------
 def decode(raw: Any, conf_thr: float, iou_thr: float = 0.5) -> np.ndarray:
-    """Renvoie un tableau (N,6) : x1,y1,x2,y2,score,classe en pixels de l'entrée réseau.
-    Gère les formats :
-      - end-to-end sans NMS : (1,K,6) ou (K,6)  [x1,y1,x2,y2,score,cls]
-      - one-to-many brut    : (1,4+nc,A)        [cx,cy,w,h,scores...] -> NMS OpenCV
-    """
     a = np.asarray(raw, dtype=np.float32)
     a = a[0] if a.ndim == 3 else a
     if a.ndim != 2:
         raise ValueError(f"Format de sortie inattendu : {np.shape(raw)}")
 
-    if a.shape[-1] == 6:  # end-to-end
+    if a.shape[-1] == 6:
         return a[a[:, 4] >= conf_thr]
 
-    if a.shape[0] < a.shape[1]:  # (4+nc, A) -> (A, 4+nc)
+    if a.shape[0] < a.shape[1]:
         a = a.T
     scores_all = a[:, 4:]
     cls = scores_all.argmax(1)
@@ -146,7 +145,7 @@ def decode(raw: Any, conf_thr: float, iou_thr: float = 0.5) -> np.ndarray:
     if not keep.any():
         return np.zeros((0, 6), np.float32)
     b, scores, cls = a[keep, :4], scores[keep], cls[keep]
-    x1y1 = b[:, :2] - b[:, 2:4] / 2
+    x1y1 = b[:, :2] - b[:, 2:4] / 2.0
     boxes_xywh = np.concatenate([x1y1, b[:, 2:4]], 1)
     idx = cv2.dnn.NMSBoxes(boxes_xywh.tolist(), scores.tolist(), conf_thr, iou_thr)
     if len(idx) == 0:
@@ -160,7 +159,6 @@ def decode(raw: Any, conf_thr: float, iou_thr: float = 0.5) -> np.ndarray:
 def unletterbox(
     dets: np.ndarray, r: float, pad: Tuple[int, int], orig_shape: Tuple[int, ...]
 ) -> np.ndarray:
-    """Ramène les boîtes dans le repère de l'image originale."""
     if len(dets) == 0:
         return dets
     d = dets.copy()
@@ -172,8 +170,52 @@ def unletterbox(
     return d
 
 
+class AlertSender:
+    """Émetteur d'alerte sur canal fixé (UDP ou MQTT) après confirmation sur N images."""
+
+    def __init__(
+        self,
+        mode: str = "none",
+        host: str = "127.0.0.1",
+        port: int = 5005,
+        topic: str = "edge/ball/alert",
+    ) -> None:
+        self.mode = mode
+        self.host = host
+        self.port = port
+        self.topic = topic
+        self._sock: Optional[socket.socket] = None
+        self._mqtt: Any = None
+
+        if mode == "udp":
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        elif mode == "mqtt":
+            import paho.mqtt.client as mqtt  # type: ignore
+
+            client = mqtt.Client()
+            client.connect(host, port, keepalive=60)
+            client.loop_start()
+            self._mqtt = client
+
+    def send(self, payload_dict: Dict[str, Any]) -> None:
+        if self.mode == "none":
+            return
+        raw = json.dumps(payload_dict, separators=(",", ":")).encode("utf-8")
+        if self.mode == "udp" and self._sock is not None:
+            self._sock.sendto(raw, (self.host, self.port))
+        elif self.mode == "mqtt" and self._mqtt is not None:
+            self._mqtt.publish(self.topic, raw, qos=0)
+
+    def close(self) -> None:
+        if self._sock is not None:
+            self._sock.close()
+        if self._mqtt is not None:
+            self._mqtt.loop_stop()
+            self._mqtt.disconnect()
+
+
 # --------------------------------------------------------------------------
-# Backends : chacun expose .layout et .infer(x) -> sortie brute (np.ndarray)
+# Backends
 # --------------------------------------------------------------------------
 class UltralyticsBackend:
     layout = "nchw_float"
@@ -196,7 +238,7 @@ class UltralyticsBackend:
             y = self.m(t)
         y = y[0] if isinstance(y, (list, tuple)) else y
         if self.device.type == "cuda":
-            self.torch.cuda.synchronize()  # sinon le timer mesure un appel asynchrone
+            self.torch.cuda.synchronize()
         return y.float().cpu().numpy()
 
 
@@ -212,15 +254,13 @@ class OnnxBackend:
         so.intra_op_num_threads = threads
         avail = ort.get_available_providers()
         if providers:
-            chosen = [p for p in providers if p in avail]
+            chosen = [pr for pr in providers if pr in avail]
             if not chosen:
                 raise RuntimeError(
                     f"Aucun provider demandé disponible. Demandés={providers}, Disponibles={avail}"
                 )
         else:
-            # Ordre préférentiel sur Jetson Orin / RPi
-            pref = ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"]
-            chosen = [p for p in pref if p in avail] or avail
+            chosen = ["CPUExecutionProvider"] if "CPUExecutionProvider" in avail else avail
 
         self.s = ort.InferenceSession(model, so, providers=chosen)
         self.active_providers = self.s.get_providers()
@@ -234,8 +274,7 @@ class OnnxBackend:
 
 
 class HailoBackend:
-    """HailoRT >= 4.18 (API create_infer_model). La forme de sortie dépend de la
-    compilation du HEF (NMS intégré ou non) : vérifier avec `hailortcli parse-hef`."""
+    """HailoRT >= 4.18 (API create_infer_model)."""
 
     layout = "nhwc_uint8"
 
@@ -254,13 +293,12 @@ class HailoBackend:
             self.b.output(name).set_buffer(buf)
 
     def infer(self, x: np.ndarray) -> np.ndarray:
-        self.b.input().set_buffer(np.ascontiguousarray(x[0]))  # (H,W,3)
+        self.b.input().set_buffer(np.ascontiguousarray(x[0]))
         self.cm.run([self.b], 1000)
         if len(self.outs) == 1:
             return next(iter(self.outs.values()))[None]
         raise NotImplementedError(
-            f"HEF à sorties multiples {[(k, v.shape) for k, v in self.outs.items()]} : "
-            "adapter le décodage à ce HEF."
+            f"HEF à sorties multiples {[(k, v.shape) for k, v in self.outs.items()]} : adapter le décodage."
         )
 
 
@@ -268,7 +306,7 @@ def make_backend(args: argparse.Namespace) -> Any:
     if args.backend == "ultralytics":
         return UltralyticsBackend(args.model, half=args.half, device=args.device)
     if args.backend == "onnx":
-        provs = [p.strip() for p in args.providers.split(",") if p.strip()] if args.providers else None
+        provs = [pr.strip() for pr in args.providers.split(",") if pr.strip()] if args.providers else None
         return OnnxBackend(args.model, threads=args.threads, providers=provs)
     if args.backend == "hailo":
         return HailoBackend(args.model)
@@ -276,10 +314,16 @@ def make_backend(args: argparse.Namespace) -> Any:
 
 
 # --------------------------------------------------------------------------
-# Sources (vidéo, dossier d'images, webcam USB, Picamera2 CSI)
+# Source avec chargement en RAM pour éviter les effets disque lors du rejeu
 # --------------------------------------------------------------------------
 class Source:
-    def __init__(self, spec: str, width: Optional[int] = None, height: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        spec: str,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        preload_ram: bool = True,
+    ) -> None:
         self.picam = None
         self.is_file = False
         self.is_dir = False
@@ -287,17 +331,18 @@ class Source:
         self._img_idx = 0
         self.cap = None
         self.current_name: str = ""
+        self.ram_frames: Optional[List[Tuple[str, np.ndarray, float]]] = None
+        self._ram_idx = 0
+        self.fps = 30.0
 
         if spec == "picam":
             from picamera2 import Picamera2
 
             self.picam = Picamera2()
             size = (width or 1280, height or 720)
-            # "RGB888" de Picamera2 = ordre BGR en mémoire, directement compatible OpenCV
             cfg = self.picam.create_video_configuration(main={"size": size, "format": "RGB888"})
             self.picam.configure(cfg)
             self.picam.start()
-            self.fps = 30.0
         elif os.path.isdir(spec):
             self.is_dir = True
             self.image_paths = sorted(
@@ -307,7 +352,13 @@ class Source:
             )
             if not self.image_paths:
                 raise RuntimeError(f"Aucune image trouvée dans le dossier {spec}")
-            self.fps = 30.0
+            if preload_ram:
+                loaded: List[Tuple[str, np.ndarray, float]] = []
+                for idx, p in enumerate(self.image_paths):
+                    im = cv2.imread(p)
+                    if im is not None:
+                        loaded.append((os.path.basename(p), im, float(idx)))
+                self.ram_frames = loaded
         else:
             self.is_file = not spec.isdigit()
             self.cap = cv2.VideoCapture(spec if self.is_file else int(spec))
@@ -318,18 +369,39 @@ class Source:
             if height and not self.is_file:
                 self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
             self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+            if self.is_file and preload_ram:
+                loaded_v: List[Tuple[str, np.ndarray, float]] = []
+                f_idx = 0
+                while True:
+                    ok, fr = self.cap.read()
+                    if not ok or fr is None:
+                        break
+                    pos = self.cap.get(cv2.CAP_PROP_POS_MSEC)
+                    loaded_v.append((f"frame_{f_idx}", fr, float(pos if pos >= 0 else f_idx)))
+                    f_idx += 1
+                self.ram_frames = loaded_v
+                self.cap.release()
+                self.cap = None
 
     def rewind(self) -> None:
-        if self.is_dir:
+        if self.ram_frames is not None:
+            self._ram_idx = 0
+        elif self.is_dir:
             self._img_idx = 0
         elif self.is_file and self.cap is not None:
             self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
     def read(self) -> Tuple[bool, Optional[np.ndarray], float]:
-        """Renvoie (ok, image BGR, timestamp vidéo en ms ou -1)."""
         if self.picam is not None:
             self.current_name = "picam"
             return True, self.picam.capture_array(), -1.0
+        if self.ram_frames is not None:
+            if self._ram_idx >= len(self.ram_frames):
+                return False, None, -1.0
+            name, fr, pos = self.ram_frames[self._ram_idx]
+            self._ram_idx += 1
+            self.current_name = name
+            return True, fr, pos
         if self.is_dir:
             if self._img_idx >= len(self.image_paths):
                 return False, None, -1.0
@@ -346,8 +418,9 @@ class Source:
         return ok, frame, pos
 
     def grab(self) -> None:
-        """Saute une image sans la décoder (mode --realtime)."""
-        if self.is_dir:
+        if self.ram_frames is not None:
+            self._ram_idx = min(len(self.ram_frames), self._ram_idx + 1)
+        elif self.is_dir:
             self._img_idx += 1
         elif self.picam is None and self.cap is not None:
             self.cap.grab()
@@ -360,26 +433,61 @@ class Source:
 
 
 # --------------------------------------------------------------------------
-# Helpers télémétrie & écriture prédictions
+# Contrôle de stabilisation du warmup (fenêtre glissante de 60 s)
 # --------------------------------------------------------------------------
-def _read_int(path: str) -> Optional[int]:
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return int(f.read().strip())
-    except (OSError, ValueError):
-        return None
+class WarmupStabilizer:
+    """Vérifie les 3 critères de stabilisation sur 60 s :
+    1) pente T° < 0.5 °C/min ; 2) FPS moyen à +/- 2 % ; 3) pas de nouvel événement bit 3 (0x8) depuis 60 s."""
+
+    def __init__(self, window_s: float = 60.0) -> None:
+        self.window_s = window_s
+        self.history: deque[Tuple[float, Optional[float], int, int]] = deque()
+        self.prev_window_fps: Optional[float] = None
+        self.last_bit3_time_s: Optional[float] = None
+
+    def update(
+        self,
+        now_s: float,
+        temp_c: Optional[float],
+        n_frames: int,
+        soft_temp_bit3: int,
+    ) -> bool:
+        if soft_temp_bit3:
+            self.last_bit3_time_s = now_s
+        self.history.append((now_s, temp_c, n_frames, soft_temp_bit3))
+        while self.history and (now_s - self.history[0][0]) > self.window_s:
+            self.history.popleft()
+
+        if len(self.history) < 2:
+            return False
+        dt_span = self.history[-1][0] - self.history[0][0]
+        if dt_span < self.window_s * 0.95:
+            return False
+
+        d_frames = self.history[-1][2] - self.history[0][2]
+        cur_fps = d_frames / max(1e-6, dt_span)
+        fps_ok = True
+        if self.prev_window_fps is not None and self.prev_window_fps > 1e-6:
+            fps_ok = abs(cur_fps - self.prev_window_fps) / self.prev_window_fps <= 0.02
+        self.prev_window_fps = cur_fps
+
+        t0_val, t1_val = self.history[0][1], self.history[-1][1]
+        temp_ok = True
+        if t0_val is not None and t1_val is not None:
+            slope_per_min = ((t1_val - t0_val) / max(1e-6, dt_span)) * 60.0
+            temp_ok = abs(slope_per_min) < 0.5
+
+        bit3_ok = (self.last_bit3_time_s is None) or ((now_s - self.last_bit3_time_s) >= self.window_s)
+        return bool(fps_ok and temp_ok and bit3_ok)
 
 
 def _fallback_telemetry() -> Dict[str, Any]:
-    t = _read_int("/sys/class/thermal/thermal_zone0/temp")
-    f = _read_int("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
     return {
-        "cpu_temp_c": round(t / 1000.0, 2) if t is not None else "",
-        "gpu_temp_c": "",
+        "cpu_temp_c": "",
         "hailo_temp_c": "",
-        "cpu_freq_mhz": round(f / 1000.0, 1) if f is not None else "",
-        "gpu_freq_mhz": "",
+        "cpu_freq_mhz": "",
         "throttled": 0,
+        "soft_temp_limit_now": 0,
         "mem_used_mb": "",
     }
 
@@ -392,7 +500,7 @@ def _fmt(v: Any, spec: str = ".2f") -> Any:
     return v
 
 
-def _postprocess_frame(
+def _postprocess_and_confirm(
     raw: Any,
     conf: float,
     iou: float,
@@ -400,45 +508,30 @@ def _postprocess_frame(
     r: float,
     pad: Tuple[int, int],
     orig_shape: Tuple[int, ...],
-) -> Tuple[np.ndarray, Any, Any, Any, Any, Any]:
+    consec_streak: int,
+    confirm_n: int,
+) -> Tuple[np.ndarray, Any, Any, Any, Any, Any, int, int]:
     dets = decode(raw, conf, iou_thr=iou)
     if classes is not None and len(dets):
         dets = dets[np.isin(dets[:, 5].astype(int), classes)]
     dets = unletterbox(dets, r, pad, orig_shape)
-    if len(dets):
-        b = dets[dets[:, 4].argmax()]  # balle la plus probable
+
+    has_ball = len(dets) > 0
+    new_streak = (consec_streak + 1) if has_ball else 0
+    confirmed = 1 if new_streak >= confirm_n else 0
+
+    if has_ball:
+        b = dets[dets[:, 4].argmax()]
         score: Any = float(b[4])
-        cx: Any = float((b[0] + b[2]) / 2)
-        cy: Any = float((b[1] + b[3]) / 2)
+        cx: Any = float((b[0] + b[2]) / 2.0)
+        cy: Any = float((b[1] + b[3]) / 2.0)
         bw: Any = float(b[2] - b[0])
         bh: Any = float(b[3] - b[1])
     else:
         score = cx = cy = bw = bh = ""
-    return dets, score, cx, cy, bw, bh
+    return dets, score, cx, cy, bw, bh, new_streak, confirmed
 
 
-def _draw_detections(frame: np.ndarray, dets: np.ndarray) -> None:
-    """Dessine toutes les détections retenues avec leur classe et score (mode --show)."""
-    for b in dets:
-        x1, y1, x2, y2 = int(b[0]), int(b[1]), int(b[2]), int(b[3])
-        score, cls_id = float(b[4]), int(b[5])
-        color = (0, 255, 0) if cls_id == 32 else (255, 180, 0)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-        cv2.putText(
-            frame,
-            f"cls {cls_id} {score:.2f}",
-            (x1, max(15, y1 - 6)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            color,
-            1,
-            cv2.LINE_AA,
-        )
-
-
-# --------------------------------------------------------------------------
-# Boucle principale
-# --------------------------------------------------------------------------
 def main() -> None:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -447,106 +540,66 @@ def main() -> None:
     p.add_argument("--model", required=True)
     p.add_argument("--source", required=True, help="vidéo, dossier d'images, index caméra, ou 'picam'")
     p.add_argument("--imgsz", type=int, default=320)
+    p.add_argument("--hp-ksize", type=int, default=3, help="taille de noyau du filtre passe-haut Laplacien")
+    p.add_argument("--no-replicate-3ch", action="store_true", help="garde 1 canal au lieu de répliquer sur 3 canaux")
+    p.add_argument("--confirm-n", type=int, default=1, help="nombre d'images consécutives pour confirmer l'alerte")
+    p.add_argument("--alert-mode", choices=["none", "udp", "mqtt"], default="none")
+    p.add_argument("--alert-host", default="127.0.0.1")
+    p.add_argument("--alert-port", type=int, default=5005)
+    p.add_argument("--alert-topic", default="edge/ball/alert")
     p.add_argument("--conf", type=float, default=0.25)
     p.add_argument("--iou", type=float, default=0.50)
-    p.add_argument(
-        "--classes",
-        type=int,
-        nargs="*",
-        default=None,
-        help="classes à garder (ex. 32 = sports ball pour un modèle COCO)",
-    )
-    p.add_argument("--half", action="store_true", help="FP16 (TensorRT / CUDA)")
+    p.add_argument("--classes", type=int, nargs="*", default=None)
+    p.add_argument("--half", action="store_true")
     p.add_argument("--device", default=None)
-    p.add_argument("--threads", type=int, default=4, help="threads onnxruntime")
-    p.add_argument(
-        "--providers",
-        default=None,
-        help="Providers ORT séparés par virgule (ex: CUDAExecutionProvider,CPUExecutionProvider)",
-    )
-    p.add_argument("--warmup", type=int, default=50, help="inférences de préchauffage (non loguées)")
-    p.add_argument("--duration", type=float, default=0, help="durée max en s (0 = toute la source)")
-    p.add_argument("--loop", action="store_true", help="reboucler la vidéo/images jusqu'à --duration")
-    p.add_argument(
-        "--realtime",
-        action="store_true",
-        help="rejouer à la cadence de la source et sauter les images en retard (images perdues)",
-    )
-    p.add_argument(
-        "--pipelined",
-        action="store_true",
-        help="active le pipeline parallélisé 3 étages (cap+pre // infer // post)",
-    )
-    p.add_argument(
-        "--queue-size",
-        type=int,
-        default=2,
-        help="taille des files bornées en mode --pipelined (défaut: 2)",
-    )
-    p.add_argument("--deadline-ms", type=float, default=200.0, help="budget latence CPS en ms")
-    p.add_argument("--width", type=int), p.add_argument("--height", type=int)
-    p.add_argument("--telemetry-period", type=float, default=0.5, help="s entre deux lectures télémétrie")
+    p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--providers", default=None)
+    p.add_argument("--warmup-min-iters", type=int, default=100)
+    p.add_argument("--warmup-max-s", type=float, default=90.0)
+    p.add_argument("--warmup-require-60s-stable", action="store_true")
+    p.add_argument("--duration", type=float, default=120.0, help="durée de mesure post-warmup (s)")
+    p.add_argument("--loop", action="store_true")
+    p.add_argument("--realtime", action="store_true")
+    p.add_argument("--pipelined", action="store_true", help="test optionnel en pipeline parallèle")
+    p.add_argument("--queue-size", type=int, default=2)
+    p.add_argument("--deadline-ms", type=float, default=500.0)
+    p.add_argument("--width", type=int)
+    p.add_argument("--height", type=int)
+    p.add_argument("--telemetry-period", type=float, default=0.5)
     p.add_argument("--out", default="detections.csv")
-    p.add_argument(
-        "--save-preds",
-        default=None,
-        help="sauvegarde toutes les boîtes par frame en JSONL (pour eval_accuracy.py)",
-    )
-    p.add_argument(
-        "--log-power",
-        action="store_true",
-        help="enregistre automatiquement la puissance sysfs (INA3221/hwmon) dans <out>.power.csv",
-    )
-    p.add_argument("--power-period", type=float, default=0.05, help="période d'échantillonnage puissance (s)")
-    p.add_argument("--p-idle", type=float, default=0.0, help="P_idle (W) pour calcul E_inf")
-    p.add_argument(
-        "--check-ops",
-        action="store_true",
-        help="exécute l'audit de couverture opérateurs / fallbacks CPU dans <out>.meta.json",
-    )
-    p.add_argument("--show", action="store_true", help="affichage (fausse les mesures)")
+    p.add_argument("--save-preds", default=None)
+    p.add_argument("--log-power", action="store_true")
+    p.add_argument("--power-period", type=float, default=0.05)
+    p.add_argument("--p-idle", type=float, default=0.0)
+    p.add_argument("--no-ram-preload", action="store_true")
+    p.add_argument("--show", action="store_true")
     args = p.parse_args()
 
     out_dir = os.path.dirname(os.path.abspath(args.out))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    # 1) Chargement / compilation modèle
+    replicate_3ch = not args.no_replicate_3ch
+
     t_load0 = time.perf_counter_ns()
     backend = make_backend(args)
     load_compile_ms = (time.perf_counter_ns() - t_load0) / 1e6
 
-    # 2) Ouverture source & préchauffage
-    src = Source(args.source, args.width, args.height)
-    ok, frame, _ = src.read()
-    if not ok or frame is None:
+    src = Source(args.source, args.width, args.height, preload_ram=not args.no_ram_preload)
+    ok, first_frame, _ = src.read()
+    if not ok or first_frame is None:
         sys.exit("Source vide")
-    x0, _, _ = preprocess(frame, args.imgsz, backend.layout)
-    t_warm0 = time.perf_counter_ns()
-    for _ in range(args.warmup):
-        backend.infer(x0)
-    warmup_ms = (time.perf_counter_ns() - t_warm0) / 1e6
     src.rewind()
 
-    # 3) Monitoring matériel & puissance
     hw = HardwareMonitor() if HardwareMonitor is not None else None
     platform_info = hw.platform_info if hw is not None else {
         "target": "generic",
         "machine": platform.machine(),
+        "os": platform.platform(),
         "python": platform.python_version(),
         "node": platform.node(),
     }
-
-    op_report = None
-    if args.check_ops and inspect_model is not None:
-        op_report = inspect_model(
-            args.backend,
-            args.model,
-            imgsz=args.imgsz,
-            threads=args.threads,
-            half=args.half,
-            device=args.device,
-        )
+    alerter = AlertSender(args.alert_mode, args.alert_host, args.alert_port, args.alert_topic)
 
     power_csv = os.path.splitext(args.out)[0] + ".power.csv"
     power_rec = None
@@ -555,64 +608,25 @@ def main() -> None:
         power_rec = PowerRecorder(out_csv=power_csv, period_s=args.power_period)
         power_started = power_rec.start()
 
-    # Référence d'horloge : perf_counter (monotone) <-> temps Unix
     t0_perf = time.perf_counter_ns()
     t0_unix = time.time_ns()
 
-    meta: Dict[str, Any] = {
-        "args": vars(args),
-        "execution_mode": "pipelined" if args.pipelined else "sequential",
-        "preprocessing": {
-            "resize": "letterbox, ratio conservé",
-            "interpolation": "INTER_LINEAR",
-            "pad_value": PAD_VALUE,
-            "pad": "centré",
-            "color_order": "RGB",
-            "normalization": (
-                "uint8 brut (normalisation dans le HEF)"
-                if backend.layout == "nhwc_uint8"
-                else f"x/255 -> [0,1] {backend.layout}"
-            ),
-            "layout": backend.layout,
-        },
-        "timing": {
-            "load_compile_ms": round(load_compile_ms, 3),
-            "warmup_ms": round(warmup_ms, 3),
-            "warmup_iters": args.warmup,
-        },
-        "clock": {
-            "t0_perf_counter_ns": t0_perf,
-            "t0_unix_ns": t0_unix,
-            "note": "t_unix = t0_unix + (t_perf - t0_perf)",
-        },
-        "platform": platform_info,
-        "backend_details": {
-            "active_providers": getattr(backend, "active_providers", None),
-            "half": getattr(backend, "half", args.half),
-        },
-        "op_coverage": op_report,
-        "source_fps": src.fps,
-    }
-
     fields = [
         "frame",
+        "phase",
         "source_name",
         "video_ms",
-        "t_cap_start_ns",
-        "t_cap_end_ns",
-        "t_pre_end_ns",
-        "t_inf_start_ns",
-        "t_inf_end_ns",
-        "t_post_end_ns",
-        "cap_ms",
+        "t1_mem_ns",
+        "t2_pre_ns",
+        "t3_dec_ns",
+        "t4_alert_ns",
         "pre_ms",
-        "q_wait_ms",
         "inf_ms",
         "post_ms",
-        "pipeline_ms",
-        "frame_total_ms",
+        "pipeline_t1_t4_ms",
         "inter_det_ms",
         "n_det",
+        "confirmed",
         "score",
         "cx",
         "cy",
@@ -620,88 +634,127 @@ def main() -> None:
         "bh",
         "dropped_total",
         "cpu_temp_c",
-        "gpu_temp_c",
         "hailo_temp_c",
         "cpu_freq_mhz",
-        "gpu_freq_mhz",
         "throttled",
+        "soft_temp_limit_now",
         "mem_used_mb",
     ]
 
     f = open(args.out, "w", newline="", encoding="utf-8")
     w = csv.writer(f)
     w.writerow(fields)
-
     preds_f = open(args.save_preds, "w", encoding="utf-8") if args.save_preds else None
 
     frame_period_ns = int(1e9 / max(1e-3, src.fps))
-    i = 0
-    dropped = 0
-    useful_frames = 0
-    deadline_missed = 0
-    throttled_samples = 0
-
+    stabilizer = WarmupStabilizer(window_s=60.0)
     tel = hw.sample() if hw is not None else _fallback_telemetry()
     t_tel = time.perf_counter()
-    t_start = time.perf_counter_ns()
-    prev_post_ns: Optional[int] = None
+
+    warmup_done = False
+    warmup_iters = 0
+    t_warmup_start = time.perf_counter_ns()
+    t_sync_perf: Optional[int] = None
+    t_sync_unix: Optional[int] = None
+
+    measure_frames = 0
+    dropped = 0
+    useful_frames = 0
+    throttled_samples = 0
+    streak = 0
+    prev_t4_ns: Optional[int] = None
+
     ms = lambda a, b: (b - a) / 1e6
 
-    def log_frame(
-        frame_idx: int,
+    def process_one(
+        frame: np.ndarray,
         src_name: str,
         video_ms: float,
-        t_cap0: int,
-        t_cap1: int,
-        t_pre: int,
+        t1_ns: int,
+        precomputed: Optional[Tuple[np.ndarray, float, Tuple[int, int], int, int]] = None,
+    ) -> Tuple[int, int, int, int, np.ndarray, Any, Any, Any, Any, Any, int]:
+        nonlocal streak
+        if precomputed is None:
+            x, r, pad = preprocess(frame, args.imgsz, backend.layout, args.hp_ksize, replicate_3ch)
+            t2_ns = time.perf_counter_ns()
+            t_inf0 = t2_ns
+            raw = backend.infer(x)
+            t_inf1 = time.perf_counter_ns()
+        else:
+            x, r, pad, t2_ns, t_inf1 = precomputed
+            t_inf0 = t2_ns
+
+        dets, score, cx, cy, bw, bh, streak, confirmed = _postprocess_and_confirm(
+            raw, args.conf, args.iou, args.classes, r, pad, frame.shape, streak, args.confirm_n
+        )
+        t3_ns = time.perf_counter_ns()
+
+        if confirmed:
+            alerter.send(
+                {
+                    "src": src_name,
+                    "t3_ns": t3_ns,
+                    "score": float(score) if score != "" else 0.0,
+                    "cx": float(cx) if cx != "" else 0.0,
+                    "cy": float(cy) if cy != "" else 0.0,
+                }
+            )
+        t4_ns = time.perf_counter_ns()
+        return t2_ns, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed
+
+    def record_row(
+        phase: str,
+        idx_val: int,
+        src_name: str,
+        video_ms: float,
+        t1_ns: int,
+        t2_ns: int,
         t_inf0: int,
         t_inf1: int,
-        t_post: int,
+        t3_ns: int,
+        t4_ns: int,
         dets: np.ndarray,
         score: Any,
         cx: Any,
         cy: Any,
         bw: Any,
         bh: Any,
+        confirmed: int,
         dropped_snap: int,
     ) -> None:
-        nonlocal tel, t_tel, prev_post_ns, useful_frames, deadline_missed, throttled_samples
+        nonlocal tel, t_tel, prev_t4_ns, useful_frames, throttled_samples, measure_frames
         if time.perf_counter() - t_tel >= args.telemetry_period:
             tel = hw.sample() if hw is not None else _fallback_telemetry()
             t_tel = time.perf_counter()
             if tel.get("throttled"):
                 throttled_samples += 1
 
-        pipe_ms = ms(t_cap1, t_post)
-        total_ms = ms(t_cap0, t_post)
-        inter_ms = ms(prev_post_ns, t_post) if prev_post_ns is not None else ""
-        prev_post_ns = t_post
+        pipe_t1_t4 = ms(t1_ns, t4_ns)
+        inter_ms = ms(prev_t4_ns, t4_ns) if prev_t4_ns is not None else ""
+        prev_t4_ns = t4_ns
 
-        if pipe_ms <= args.deadline_ms:
-            useful_frames += 1
-        else:
-            deadline_missed += 1
+        if phase == "measure":
+            measure_frames += 1
+            if pipe_t1_t4 <= args.deadline_ms:
+                useful_frames += 1
 
         w.writerow(
             [
-                frame_idx,
+                idx_val,
+                phase,
                 src_name,
                 f"{video_ms:.1f}",
-                t_cap0,
-                t_cap1,
-                t_pre,
-                t_inf0,
-                t_inf1,
-                t_post,
-                f"{ms(t_cap0, t_cap1):.3f}",
-                f"{ms(t_cap1, t_pre):.3f}",
-                f"{ms(t_pre, t_inf0):.3f}",
+                t1_ns,
+                t2_ns,
+                t3_ns,
+                t4_ns,
+                f"{ms(t1_ns, t2_ns):.3f}",
                 f"{ms(t_inf0, t_inf1):.3f}",
-                f"{ms(t_inf1, t_post):.3f}",
-                f"{pipe_ms:.3f}",
-                f"{total_ms:.3f}",
+                f"{ms(t_inf1, t4_ns):.3f}",
+                f"{pipe_t1_t4:.3f}",
                 "" if inter_ms == "" else f"{inter_ms:.3f}",
                 len(dets),
+                confirmed,
                 score if score == "" else f"{score:.4f}",
                 cx if cx == "" else f"{cx:.1f}",
                 cy if cy == "" else f"{cy:.1f}",
@@ -709,19 +762,20 @@ def main() -> None:
                 bh if bh == "" else f"{bh:.1f}",
                 dropped_snap,
                 _fmt(tel.get("cpu_temp_c"), ".2f"),
-                _fmt(tel.get("gpu_temp_c"), ".2f"),
                 _fmt(tel.get("hailo_temp_c"), ".2f"),
                 _fmt(tel.get("cpu_freq_mhz"), ".1f"),
-                _fmt(tel.get("gpu_freq_mhz"), ".1f"),
                 tel.get("throttled", 0),
+                tel.get("soft_temp_limit_now", 0),
                 _fmt(tel.get("mem_used_mb"), ".1f"),
             ]
         )
 
         if preds_f is not None:
             rec = {
-                "frame": frame_idx,
+                "frame": idx_val,
+                "phase": phase,
                 "source_name": src_name,
+                "confirmed": confirmed,
                 "boxes": [
                     [round(float(b[0]), 2), round(float(b[1]), 2), round(float(b[2]), 2), round(float(b[3]), 2), round(float(b[4]), 5), int(b[5])]
                     for b in dets
@@ -729,22 +783,39 @@ def main() -> None:
             }
             preds_f.write(json.dumps(rec) + "\n")
 
+    def check_warmup_transition(now_perf_ns: int) -> None:
+        nonlocal warmup_done, t_sync_perf, t_sync_unix
+        if warmup_done:
+            return
+        elapsed_w_s = (now_perf_ns - t_warmup_start) / 1e9
+        temp_val = tel.get("cpu_temp_c") if isinstance(tel.get("cpu_temp_c"), (int, float)) else None
+        bit3_val = int(tel.get("soft_temp_limit_now") or 0)
+        stable_60s = stabilizer.update(elapsed_w_s, temp_val, warmup_iters, bit3_val)
+
+        software_ok = warmup_iters >= args.warmup_min_iters
+        if args.warmup_require_60s_stable:
+            done_cond = software_ok and (stable_60s or elapsed_w_s >= args.warmup_max_s)
+        else:
+            done_cond = software_ok
+
+        if done_cond:
+            warmup_done = True
+            t_sync_perf = time.perf_counter_ns()
+            t_sync_unix = time.time_ns()
+
+    t_measure_start: Optional[int] = None
+
     try:
         if not args.pipelined:
-            # ------------------------------------------------------------------
-            # MODE SÉQUENTIEL
-            # ------------------------------------------------------------------
             while True:
                 if args.realtime and (src.is_file or src.is_dir):
-                    expected = (time.perf_counter_ns() - t_start) // frame_period_ns
-                    while i + dropped < expected:
+                    base_ns = t_measure_start if t_measure_start is not None else t_warmup_start
+                    expected = (time.perf_counter_ns() - base_ns) // frame_period_ns
+                    while (warmup_iters + measure_frames + dropped) < expected:
                         src.grab()
                         dropped += 1
-                    wait = t_start + (i + dropped) * frame_period_ns - time.perf_counter_ns()
-                    if wait > 0:
-                        time.sleep(wait / 1e9)
 
-                t_cap0 = time.perf_counter_ns()
+                t1_ns = time.perf_counter_ns()
                 ok, frame, video_ms = src.read()
                 src_name = src.current_name
                 if not ok or frame is None:
@@ -752,250 +823,140 @@ def main() -> None:
                         src.rewind()
                         continue
                     break
-                t_cap1 = time.perf_counter_ns()
 
-                x, r, pad = preprocess(frame, args.imgsz, backend.layout)
-                t_pre = time.perf_counter_ns()
-
-                t_inf0 = t_pre
-                raw = backend.infer(x)
-                t_inf1 = time.perf_counter_ns()
-
-                dets, score, cx, cy, bw, bh = _postprocess_frame(
-                    raw, args.conf, args.iou, args.classes, r, pad, frame.shape
-                )
-                t_post = time.perf_counter_ns()
-
-                log_frame(
-                    i, src_name, video_ms, t_cap0, t_cap1, t_pre, t_inf0, t_inf1, t_post,
-                    dets, score, cx, cy, bw, bh, dropped,
+                t2_ns, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed = process_one(
+                    frame, src_name, video_ms, t1_ns
                 )
 
-                if args.show:
-                    if len(dets):
-                        _draw_detections(frame, dets)
-                    cv2.imshow("ball", frame)
-                    if cv2.waitKey(1) == 27:
+                if not warmup_done:
+                    warmup_iters += 1
+                    record_row("warmup", warmup_iters - 1, src_name, video_ms, t1_ns, t2_ns, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed, dropped)
+                    check_warmup_transition(time.perf_counter_ns())
+                    if warmup_done:
+                        t_measure_start = time.perf_counter_ns()
+                else:
+                    if t_measure_start is None:
+                        t_measure_start = t1_ns
+                    record_row("measure", measure_frames, src_name, video_ms, t1_ns, t2_ns, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed, dropped)
+                    if args.duration and (time.perf_counter_ns() - t_measure_start) / 1e9 >= args.duration:
                         break
-
-                i += 1
-                if args.duration and (time.perf_counter_ns() - t_start) / 1e9 >= args.duration:
-                    break
         else:
-            # ------------------------------------------------------------------
-            # MODE PARALLÉLISÉ (3 étages : Capture+Pre -> Infer -> Post)
-            # ------------------------------------------------------------------
             q_size = max(1, args.queue_size)
             q_infer: queue.Queue[Any] = queue.Queue(maxsize=q_size)
             q_post: queue.Queue[Any] = queue.Queue(maxsize=q_size)
             stop_ev = threading.Event()
-            worker_err: List[BaseException] = []
             dropped_lock = threading.Lock()
 
             def stage_cap_pre() -> None:
                 nonlocal dropped
-                cap_idx = 0
-                try:
-                    while not stop_ev.is_set():
-                        if args.duration and (time.perf_counter_ns() - t_start) / 1e9 >= args.duration:
+                while not stop_ev.is_set():
+                    if args.duration and t_measure_start is not None:
+                        if (time.perf_counter_ns() - t_measure_start) / 1e9 >= args.duration:
                             break
-                        if args.realtime and (src.is_file or src.is_dir):
-                            with dropped_lock:
-                                cur_drop = dropped
-                            expected = (time.perf_counter_ns() - t_start) // frame_period_ns
-                            while cap_idx + cur_drop < expected:
-                                src.grab()
-                                cur_drop += 1
-                            with dropped_lock:
-                                dropped = cur_drop
-                            wait = t_start + (cap_idx + cur_drop) * frame_period_ns - time.perf_counter_ns()
-                            if wait > 0:
-                                time.sleep(wait / 1e9)
-
-                        t_cap0 = time.perf_counter_ns()
-                        ok, frame, video_ms = src.read()
-                        src_name = src.current_name
-                        if not ok or frame is None:
-                            if args.loop and (src.is_file or src.is_dir):
-                                src.rewind()
-                                continue
-                            break
-                        t_cap1 = time.perf_counter_ns()
-
-                        x, r, pad = preprocess(frame, args.imgsz, backend.layout)
-                        t_pre = time.perf_counter_ns()
-                        item = (
-                            cap_idx,
-                            src_name,
-                            video_ms,
-                            frame if args.show else None,
-                            frame.shape,
-                            x,
-                            r,
-                            pad,
-                            t_cap0,
-                            t_cap1,
-                            t_pre,
-                        )
-                        cap_idx += 1
-
-                        if args.realtime:
-                            # Sémantique "dernière image" : remplace une image non consommée en file
-                            if q_infer.full():
-                                try:
-                                    q_infer.get_nowait()
-                                    with dropped_lock:
-                                        dropped += 1
-                                except queue.Empty:
-                                    pass
-                            while not stop_ev.is_set():
-                                try:
-                                    q_infer.put(item, timeout=0.05)
-                                    break
-                                except queue.Full:
-                                    continue
-                        else:
-                            while not stop_ev.is_set():
-                                try:
-                                    q_infer.put(item, timeout=0.1)
-                                    break
-                                except queue.Full:
-                                    continue
-                except BaseException as exc:  # pragma: no cover
-                    worker_err.append(exc)
-                finally:
-                    while True:
+                    t1_ns = time.perf_counter_ns()
+                    ok_f, fr, vms = src.read()
+                    sname = src.current_name
+                    if not ok_f or fr is None:
+                        if args.loop and (src.is_file or src.is_dir):
+                            src.rewind()
+                            continue
+                        break
+                    x, r, pad = preprocess(fr, args.imgsz, backend.layout, args.hp_ksize, replicate_3ch)
+                    t2_ns = time.perf_counter_ns()
+                    item = (sname, vms, fr.shape, x, r, pad, t1_ns, t2_ns)
+                    if q_infer.full():
                         try:
-                            q_infer.put(_SENTINEL, timeout=0.1)
+                            q_infer.get_nowait()
+                            with dropped_lock:
+                                dropped += 1
+                        except queue.Empty:
+                            pass
+                    while not stop_ev.is_set():
+                        try:
+                            q_infer.put(item, timeout=0.05)
                             break
                         except queue.Full:
-                            if stop_ev.is_set():
-                                break
+                            continue
+                while True:
+                    try:
+                        q_infer.put(_SENTINEL, timeout=0.1)
+                        break
+                    except queue.Full:
+                        if stop_ev.is_set():
+                            break
 
             def stage_infer() -> None:
-                try:
+                while not stop_ev.is_set():
+                    try:
+                        item = q_infer.get(timeout=0.1)
+                    except queue.Empty:
+                        continue
+                    if item is _SENTINEL:
+                        break
+                    sname, vms, oshape, x, r, pad, t1_ns, t2_ns = item
+                    raw = backend.infer(x)
+                    t_inf1 = time.perf_counter_ns()
+                    out_item = (sname, vms, oshape, x, r, pad, t1_ns, t2_ns, t_inf1, raw)
                     while not stop_ev.is_set():
                         try:
-                            item = q_infer.get(timeout=0.1)
-                        except queue.Empty:
-                            continue
-                        if item is _SENTINEL:
-                            break
-                        (
-                            cap_idx,
-                            src_name,
-                            video_ms,
-                            frame_vis,
-                            orig_shape,
-                            x,
-                            r,
-                            pad,
-                            t_cap0,
-                            t_cap1,
-                            t_pre,
-                        ) = item
-                        t_inf0 = time.perf_counter_ns()
-                        raw = backend.infer(x)
-                        t_inf1 = time.perf_counter_ns()
-                        out_item = (
-                            cap_idx,
-                            src_name,
-                            video_ms,
-                            frame_vis,
-                            orig_shape,
-                            raw,
-                            r,
-                            pad,
-                            t_cap0,
-                            t_cap1,
-                            t_pre,
-                            t_inf0,
-                            t_inf1,
-                        )
-                        while not stop_ev.is_set():
-                            try:
-                                q_post.put(out_item, timeout=0.1)
-                                break
-                            except queue.Full:
-                                continue
-                except BaseException as exc:  # pragma: no cover
-                    worker_err.append(exc)
-                finally:
-                    while True:
-                        try:
-                            q_post.put(_SENTINEL, timeout=0.1)
+                            q_post.put(out_item, timeout=0.1)
                             break
                         except queue.Full:
-                            if stop_ev.is_set():
-                                break
+                            continue
+                while True:
+                    try:
+                        q_post.put(_SENTINEL, timeout=0.1)
+                        break
+                    except queue.Full:
+                        if stop_ev.is_set():
+                            break
 
-            th_cap = threading.Thread(target=stage_cap_pre, name="stage_cap_pre", daemon=True)
-            th_inf = threading.Thread(target=stage_infer, name="stage_infer", daemon=True)
-            th_cap.start()
-            th_inf.start()
+            th1 = threading.Thread(target=stage_cap_pre, daemon=True)
+            th2 = threading.Thread(target=stage_infer, daemon=True)
+            th1.start()
+            th2.start()
 
             while True:
                 item = q_post.get()
                 if item is _SENTINEL:
                     break
-                (
-                    cap_idx,
-                    src_name,
-                    video_ms,
-                    frame_vis,
-                    orig_shape,
-                    raw,
-                    r,
-                    pad,
-                    t_cap0,
-                    t_cap1,
-                    t_pre,
-                    t_inf0,
-                    t_inf1,
-                ) = item
-                dets, score, cx, cy, bw, bh = _postprocess_frame(
-                    raw, args.conf, args.iou, args.classes, r, pad, orig_shape
+                sname, vms, oshape, x, r, pad, t1_ns, t2_ns, t_inf1, raw = item
+                dummy = np.empty(oshape, dtype=np.uint8)
+                _, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed = process_one(
+                    dummy, sname, vms, t1_ns, precomputed=(x, r, pad, t2_ns, t_inf1)
                 )
-                t_post = time.perf_counter_ns()
                 with dropped_lock:
-                    dropped_snap = dropped
-
-                log_frame(
-                    i, src_name, video_ms, t_cap0, t_cap1, t_pre, t_inf0, t_inf1, t_post,
-                    dets, score, cx, cy, bw, bh, dropped_snap,
-                )
-
-                if args.show and frame_vis is not None:
-                    if len(dets):
-                        _draw_detections(frame_vis, dets)
-                    cv2.imshow("ball", frame_vis)
-                    if cv2.waitKey(1) == 27:
+                    d_snap = dropped
+                if not warmup_done:
+                    warmup_iters += 1
+                    record_row("warmup", warmup_iters - 1, sname, vms, t1_ns, t2_ns, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed, d_snap)
+                    check_warmup_transition(time.perf_counter_ns())
+                    if warmup_done:
+                        t_measure_start = time.perf_counter_ns()
+                else:
+                    if t_measure_start is None:
+                        t_measure_start = t1_ns
+                    record_row("measure", measure_frames, sname, vms, t1_ns, t2_ns, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed, d_snap)
+                    if args.duration and (time.perf_counter_ns() - t_measure_start) / 1e9 >= args.duration:
                         stop_ev.set()
                         break
 
-                i += 1
-                if args.duration and (time.perf_counter_ns() - t_start) / 1e9 >= args.duration:
-                    stop_ev.set()
-                    break
-
             stop_ev.set()
-            th_cap.join(timeout=3.0)
-            th_inf.join(timeout=3.0)
-            if worker_err:
-                raise worker_err[0]
+            th1.join(timeout=3.0)
+            th2.join(timeout=3.0)
 
     except KeyboardInterrupt:
         pass
     finally:
         t_end = time.perf_counter_ns()
-        elapsed = (t_end - t_start) / 1e9
         f.close()
         if preds_f is not None:
             preds_f.close()
         src.close()
+        alerter.close()
 
-        meta["clock"]["run_start_perf_ns"] = t_start
-        meta["clock"]["run_end_perf_ns"] = t_end
+        m_start = t_measure_start if t_measure_start is not None else t_warmup_start
+        elapsed_measure = max(1e-9, (t_end - m_start) / 1e9)
 
         power_summary: Dict[str, Any] = {"available": False}
         if power_rec is not None and power_started:
@@ -1003,26 +964,64 @@ def main() -> None:
             if compute_energy_metrics is not None:
                 power_summary = compute_energy_metrics(
                     power_rec.samples,
-                    n_inferences=i,
+                    n_inferences=measure_frames,
                     n_useful=useful_frames,
                     p_idle_w=args.p_idle,
-                    t_start_ns=t_start,
+                    t_start_ns=m_start,
                     t_end_ns=t_end,
                 )
                 power_summary["power_csv"] = power_csv
 
-        meta["power"] = power_summary
-        meta["summary"] = {
-            "frames": i,
-            "dropped": dropped,
-            "dropped_pct": round(100.0 * dropped / max(1, i + dropped), 3),
-            "useful_frames_within_deadline": useful_frames,
-            "deadline_ms": args.deadline_ms,
-            "deadline_missed": deadline_missed,
-            "throttled_telemetry_hits": throttled_samples,
-            "elapsed_s": round(elapsed, 4),
-            "fps": round(i / elapsed, 3) if elapsed else 0.0,
-            "max_rss_mb": max_rss_mb(),
+        meta: Dict[str, Any] = {
+            "args": vars(args),
+            "execution_mode": "pipelined" if args.pipelined else "sequential",
+            "preprocessing": {
+                "steps": [
+                    "grayscale",
+                    "letterbox",
+                    "highpass_laplacian",
+                    "normalize",
+                    "replicate_3ch" if replicate_3ch else "single_ch",
+                ],
+                "hp_kernel": "Laplacian",
+                "hp_ksize": args.hp_ksize,
+                "interpolation": "INTER_LINEAR",
+                "pad_value": PAD_VALUE,
+                "layout": backend.layout,
+                "opencv_version": cv2.__version__,
+                "threads": args.threads,
+            },
+            "confirmation_rule": {
+                "confirm_n_frames": args.confirm_n,
+                "alert_mode": args.alert_mode,
+            },
+            "timing": {
+                "load_compile_ms": round(load_compile_ms, 3),
+                "warmup_iters": warmup_iters,
+                "warmup_done": warmup_done,
+                "warmup_ms": round(((m_start - t_warmup_start) / 1e6), 3),
+            },
+            "clock": {
+                "t0_perf_counter_ns": t0_perf,
+                "t0_unix_ns": t0_unix,
+                "sync_perf_counter_ns": t_sync_perf,
+                "sync_unix_ns": t_sync_unix,
+                "measure_start_perf_ns": m_start,
+                "run_end_perf_ns": t_end,
+            },
+            "platform": platform_info,
+            "power": power_summary,
+            "summary": {
+                "warmup_frames": warmup_iters,
+                "measure_frames": measure_frames,
+                "dropped": dropped,
+                "dropped_pct": round(100.0 * dropped / max(1, measure_frames + dropped), 3),
+                "useful_frames_within_deadline": useful_frames,
+                "deadline_ms": args.deadline_ms,
+                "elapsed_measure_s": round(elapsed_measure, 4),
+                "fps": round(measure_frames / elapsed_measure, 3),
+                "max_rss_mb": max_rss_mb(),
+            },
         }
         with open(os.path.splitext(args.out)[0] + ".meta.json", "w", encoding="utf-8") as mf:
             json.dump(meta, mf, indent=2, default=str)
