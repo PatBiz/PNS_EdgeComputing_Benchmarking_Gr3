@@ -1,0 +1,24 @@
+{
+  "weights": "models/ball_yolo26n.pt",
+  "train_time_s": 266.5,
+  "metrics_val": {
+    "precision": 0.997163047385107,
+    "recall": 1.0,
+    "mAP50": 1.0,
+    "mAP50-95": 0.842912998824966
+  },
+  "args": {
+    "data": "datasets/ball/ball.yaml",
+    "model": "yolo26n.pt",
+    "imgsz": 640,
+    "epochs": 100,
+    "patience": 20,
+    "batch": 32,
+    "device": null,
+    "workers": 2,
+    "seed": 0,
+    "name": "ball_yolo26n",
+    "out": "models"
+  },
+  "device": "0"
+}
