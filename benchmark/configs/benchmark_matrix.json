@@ -1,0 +1,152 @@
+{
+  "datasets": {
+    "calib_images_dir": "datasets/calib/images",
+    "test_images_dir": "datasets/test_dist/images",
+    "test_gt_json": "datasets/test_dist/ground_truth.json"
+  },
+  "scenes": {
+    "0_ball": "datasets/videos/scene_0ball.mp4",
+    "1_ball": "datasets/videos/scene_1ball_0.5ms.mp4",
+    "100_balls": "datasets/videos/scene_100balls.mp4"
+  },
+  "models": [
+    {
+      "id": "yolo26n_onnx_fp32_320",
+      "family": "yolo26n",
+      "targets": ["rpi4", "rpi5", "rpi5_hailo"],
+      "backend": "onnx",
+      "providers": "CPUExecutionProvider",
+      "model": "models/yolo26n_320_fp32.onnx",
+      "imgsz": 320,
+      "precision": "fp32",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_onnx_fp32_640",
+      "family": "yolo26n",
+      "targets": ["rpi4", "rpi5", "rpi5_hailo"],
+      "backend": "onnx",
+      "providers": "CPUExecutionProvider",
+      "model": "models/yolo26n_640_fp32.onnx",
+      "imgsz": 640,
+      "precision": "fp32",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball"]
+    },
+    {
+      "id": "yolo26n_onnx_int8_320",
+      "family": "yolo26n",
+      "targets": ["rpi4", "rpi5"],
+      "backend": "onnx",
+      "providers": "CPUExecutionProvider",
+      "model": "models/yolo26n_320_int8.onnx",
+      "imgsz": 320,
+      "precision": "int8",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_ncnn_320",
+      "family": "yolo26n",
+      "targets": ["rpi4", "rpi5"],
+      "backend": "ultralytics",
+      "model": "models/yolo26n_320_ncnn_model",
+      "imgsz": 320,
+      "precision": "fp32",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_ncnn_640",
+      "family": "yolo26n",
+      "targets": ["rpi4", "rpi5"],
+      "backend": "ultralytics",
+      "model": "models/yolo26n_640_ncnn_model",
+      "imgsz": 640,
+      "precision": "fp32",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball"]
+    },
+    {
+      "id": "yolo26n_hailo_int8_320",
+      "family": "yolo26n",
+      "targets": ["rpi5_hailo"],
+      "backend": "hailo",
+      "model": "models/yolo26n_320_int8.hef",
+      "imgsz": 320,
+      "precision": "int8",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_hailo_int8_640",
+      "family": "yolo26n",
+      "targets": ["rpi5_hailo"],
+      "backend": "hailo",
+      "model": "models/yolo26n_640_int8.hef",
+      "imgsz": 640,
+      "precision": "int8",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball"]
+    },
+    {
+      "id": "yolo26n_trt_fp32_320",
+      "family": "yolo26n",
+      "targets": ["jetson_orin"],
+      "backend": "ultralytics",
+      "model": "models/yolo26n_320_fp32.engine",
+      "imgsz": 320,
+      "precision": "fp32",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_trt_fp16_320",
+      "family": "yolo26n",
+      "targets": ["jetson_orin"],
+      "backend": "ultralytics",
+      "model": "models/yolo26n_320_fp16.engine",
+      "imgsz": 320,
+      "precision": "fp16",
+      "half": true,
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_trt_fp16_640",
+      "family": "yolo26n",
+      "targets": ["jetson_orin"],
+      "backend": "ultralytics",
+      "model": "models/yolo26n_640_fp16.engine",
+      "imgsz": 640,
+      "precision": "fp16",
+      "half": true,
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball"]
+    },
+    {
+      "id": "yolo26n_trt_int8_320",
+      "family": "yolo26n",
+      "targets": ["jetson_orin"],
+      "backend": "ultralytics",
+      "model": "models/yolo26n_320_int8.engine",
+      "imgsz": 320,
+      "precision": "int8",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball", "0_ball", "100_balls"]
+    },
+    {
+      "id": "yolo26n_ort_cuda_fp32_320",
+      "family": "yolo26n",
+      "targets": ["jetson_orin"],
+      "backend": "onnx",
+      "providers": "CUDAExecutionProvider,CPUExecutionProvider",
+      "model": "models/yolo26n_320_fp32.onnx",
+      "imgsz": 320,
+      "precision": "fp32",
+      "exec_modes": ["sequential", "pipelined"],
+      "scenes": ["1_ball"]
+    }
+  ]
+}

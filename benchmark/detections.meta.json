@@ -1,0 +1,91 @@
+{
+  "args": {
+    "backend": "ultralytics",
+    "model": "yolo26n.pt",
+    "source": "0",
+    "imgsz": 640,
+    "conf": 0.15,
+    "iou": 0.5,
+    "classes": [
+      32
+    ],
+    "half": false,
+    "device": null,
+    "threads": 4,
+    "providers": null,
+    "warmup": 50,
+    "duration": 0,
+    "loop": false,
+    "realtime": false,
+    "pipelined": false,
+    "queue_size": 2,
+    "deadline_ms": 200.0,
+    "width": null,
+    "height": null,
+    "telemetry_period": 0.5,
+    "out": "detections.csv",
+    "save_preds": null,
+    "log_power": false,
+    "power_period": 0.05,
+    "p_idle": 0.0,
+    "check_ops": false,
+    "show": true
+  },
+  "execution_mode": "sequential",
+  "preprocessing": {
+    "resize": "letterbox, ratio conserv\u00e9",
+    "interpolation": "INTER_LINEAR",
+    "pad_value": 114,
+    "pad": "centr\u00e9",
+    "color_order": "RGB",
+    "normalization": "x/255 -> [0,1] nchw_float",
+    "layout": "nchw_float"
+  },
+  "timing": {
+    "load_compile_ms": 1947.107,
+    "warmup_ms": 2728.116,
+    "warmup_iters": 50
+  },
+  "clock": {
+    "t0_perf_counter_ns": 8777020537500,
+    "t0_unix_ns": 1796754675664842300,
+    "note": "t_unix = t0_unix + (t_perf - t0_perf)",
+    "run_start_perf_ns": 8777021579800,
+    "run_end_perf_ns": 8813768527100
+  },
+  "platform": {
+    "target": "generic_windows",
+    "device_tree_model": null,
+    "machine": "AMD64",
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.13.14",
+    "node": "pedro",
+    "cpu_count": 12,
+    "cpu_governor": null,
+    "has_hailo": false,
+    "has_vcgencmd": false,
+    "nvpmodel": null,
+    "tegra_release": null
+  },
+  "backend_details": {
+    "active_providers": null,
+    "half": false
+  },
+  "op_coverage": null,
+  "source_fps": 30.0,
+  "power": {
+    "available": false
+  },
+  "summary": {
+    "frames": 516,
+    "dropped": 0,
+    "dropped_pct": 0.0,
+    "useful_frames_within_deadline": 515,
+    "deadline_ms": 200.0,
+    "deadline_missed": 1,
+    "throttled_telemetry_hits": 0,
+    "elapsed_s": 36.7469,
+    "fps": 14.042,
+    "max_rss_mb": null
+  }
+}

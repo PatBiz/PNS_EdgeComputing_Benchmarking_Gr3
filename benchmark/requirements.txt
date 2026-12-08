@@ -1,0 +1,13 @@
+# Dépendances de base (PC Windows/Linux, Raspberry Pi 4, Raspberry Pi 5)
+numpy>=1.24.0
+opencv-python>=4.8.0
+ultralytics>=8.3.0
+onnxruntime>=1.17.0
+onnx>=1.15.0
+matplotlib>=3.7.0
+
+# Notes par cible :
+# - NVIDIA Jetson Orin : utiliser torch/torchvision et onnxruntime-gpu compilés pour JetPack
+#   (ne pas écraser par pip standard si déjà installés via SDK / wheels NVIDIA).
+# - Raspberry Pi 5 + Hailo : hailo_platform (HailoRT) est installé via les paquets système Hailo.
+# - Raspberry Pi Picamera2 : installé via `sudo apt install python3-picamera2`.
