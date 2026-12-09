@@ -1,4 +1,5 @@
 # PNS_EdgeComputing_Benchmarking_Gr3
+<<<<<<< HEAD
 
 ## 2 – Workload (modèle + données)
 
@@ -56,3 +57,5 @@ Lis ensuite les abaques à l'envers : pars de tes exigences et liste les configu
 5. Tester : `python detect_ball.py --backend ultralytics --model models/ball_yolo26n.pt --source 0 --imgsz 320 --show`
 
 Les jeux de calibration INT8 et de test viennent de nos propres images (caméra de la plateforme), jamais du dataset public.
+=======
+>>>>>>> d20a7959807b6f920d15068a71e8f2a56a0efa42
