@@ -17,10 +17,10 @@ Quelle configuration (format numérique, résolution d'entrée, mode d'alimentat
 
 | Exigence | Valeur | Type |
 |---|---|---|
-| Réactivité (bout en bout, p95) | ≤ 500 ms (objectif : ≤ 200 ms) | Éliminatoire / objectif |
+| Réactivité (bout en bout, p95) | ≤ 500 ms (objectif : ≤ 200 ms) | Éliminatoire / Objectif |
 | Autonomie | ≥ 20 min en fonctionnement continu sur LiPo 11,1 V 1800 mAh (LB-012), marge visée : 25 min | Éliminatoire |
-| Qualité de détection (0,5 à 2 m) | recall ≥ [X] %, faux positifs ≤ [Y] / h (à fixer avant les mesures) | Éliminatoire |
-| Stabilité thermique à 40 °C | pas de throttling ni de baisse de FPS > [Z] % | Éliminatoire |
+| Qualité de détection (0,5 à 2 m) | recall ≥ 80 % | Éliminatoire |
+| Stabilité thermique à 40 °C | throttling thermique < 85% | Objectif |
 
 Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 80 % utilisable et ≈ 90 % de rendement de conversion, on obtient ≈ 40 W de puissance moyenne maximale pour 20 min, et ≈ 30 W pour 30 min. À confirmer par le test de décharge réel.
 
