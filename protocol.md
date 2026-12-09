@@ -148,13 +148,34 @@ Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de co
 **Température**
 - 17 °C : ambiante de la salle, relevée. 40 °C : enceinte thermique ou boîte chauffée, stabilisée avant le run, avec capteur de température proche de la carte.
 
+**WarmUp**
+tabilisé quand, sur une fenêtre glissante de 60 s :
+
+- Pente de température < 0,5 °C/min
+- FPS moyen de la fenêtre à ± 2 % de la fenêtre précédente
+
 
 ## Measure
 
 Pour chaque run :
 1. 60 s au repos (puissance de base).
-2. Préchauffage (jusqu'à stabilisation de la température et du FPS).
-3. Au moins 10 min de mesure, en rejouant la séquence en boucle. Garder tous les échantillons bruts.
+2. **Préchauffage** (voir définition ci-dessous), jusqu'à stabilisation.
+3. **Repère de synchronisation** (impulsion de charge) marquant la fin du warmup et le début de la fenêtre de mesure.
+4. Au moins 2 min de mesure, en rejouant la séquence en boucle. Garder tous les échantillons bruts.
+
+### Préchauffage (warmup)
+
+Le warmup rejoue **la même séquence que la mesure** (jamais au repos, jamais une autre entrée), en boucle, avec la politique « dernière image ». Il recouvre deux transitoires distincts, traités dans une seule boucle d'exécution :
+
+- **Warmup logiciel** (pour la latence) : les premières inférences sont lentes pour des raisons hors régime réel (allocation mémoire, chargement des poids, première compilation de noyaux, init du pipeline — notamment HailoRT, montée en fréquence du gouverneur). On **jette les N premières inférences** de toute analyse de latence. N ≈ 50 à 200 images (ou ~30 s), fixé par plateforme et documenté. Critère : la latence par image ne décroît plus.
+- **Warmup thermique** (pour le FPS soutenu et le throttling) : la puce chauffe et le FPS converge vers son régime soutenu. À 40 °C ce régime peut être *throttlé* — c'est voulu, c'est l'objet de la phase 3.
+
+**Critère de stabilisation (identique sur toutes les plateformes et tous les runs)** — stabilisé quand, sur une fenêtre glissante de 60 s :
+- pente de température < 0,5 °C/min, **et**
+- FPS moyen de la fenêtre à ± 2 % de la fenêtre précédente, **et**
+- aucun nouvel événement de throttling thermique (`vcgencmd get_throttled` bit 3, 0x8) depuis 60 s.
+
+Les données du warmup sont **conservées mais taguées « warmup »** : elles ne comptent pas dans les percentiles de latence ni dans le FPS soutenu, mais servent à l'abaque « FPS et température vs temps » et à prouver que la stabilisation a eu lieu. Le mJ/image n'intègre que la fenêtre de mesure (à partir du repère de synchronisation), pas le transitoire.
 
 Autres règles :
 - Ordre des runs mélangé entre plateformes et configurations pour éviter les biais de dérive (température de la salle, état de la batterie).
