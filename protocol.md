@@ -10,7 +10,6 @@ Déployer un modèle de détection de balle sur une caméra alimentée par batte
 Quelle plateforme edge est la plus adaptée parmi :
 - Raspberry Pi 4
 - Raspberry Pi 5 + Hailo
-- Jetson Orin Nano 4 Go (carte reComputer J401, dissipateur + ventilateur, boîtier alu)
 
 Quelle configuration (format numérique, résolution d'entrée, mode d'alimentation) conserver sur la plateforme retenue ?
 
@@ -62,7 +61,7 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 
 ## Choix d'implémentation à figer et documenter
 
-- **Pré-processing** : niveaux de gris → redimensionnement → filtre passe-haut (ex. Laplacien, taille de noyau fixée) → normalisation → réplication sur 3 canaux si le modèle l'exige. Même version d'OpenCV, même nombre de threads sur toutes les plateformes. Une variante accélérée (GPU/VPI sur Jetson) peut être testée à part, mais la référence reste l'implémentation CPU identique.
+- **Pré-processing** : niveaux de gris → redimensionnement → filtre passe-haut (ex. Laplacien, taille de noyau fixée) → normalisation → réplication sur 3 canaux si le modèle l'exige. Même version d'OpenCV, même nombre de threads sur toutes les plateformes. Une variante accélérée peut être testée à part, mais la référence reste l'implémentation CPU identique.
 - **Inférence** : YOLO26n, **entraîné ou affiné sur des images déjà filtrées** avec exactement le même filtre que celui du déploiement. Le filtre fait partie du contrat du modèle. Un modèle entraîné sur des images normales ne marchera pas sur des images edge.
 - **Post-processing** : seuil de confiance, NMS si l'export n'est pas end-to-end, et règle de confirmation (ex. N images consécutives). Cette règle ajoute de la latence, donc elle est fixée et rapportée. Canal d'alerte fixé (ex. UDP ou MQTT, taille de message, lien Ethernet), identique sur chaque plateforme.
 - **Architecture logicielle** : boucle séquentielle, une image en vol, politique « dernière image » (les anciennes sont écartées). Mode pipeline parallèle éventuellement testé à part pour le débit.
@@ -107,7 +106,6 @@ Produire des abaques qui disent, pour chaque plateforme et chaque configuration,
 |---|---|---|---|
 | Raspberry Pi 4 | CPU (ex. ONNX Runtime / NCNN / TFLite) | FP32, INT8 (FP16 si supporté) | CPU |
 | Raspberry Pi 5 + Hailo | HailoRT (modèle compilé HEF) | INT8 | CPU hôte (inférence sur Hailo) |
-| Jetson Orin Nano 4 Go | TensorRT | FP16, INT8 (FP32 en référence) | CPU (référence), GPU en option |
 
 Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de conversion (notamment la compilation Hailo). Si un export échoue, noter la configuration comme « non faisable » plutôt que la retirer en silence.
 
@@ -116,7 +114,7 @@ Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de co
 
 **Fixées** : architecture du modèle, dataset et flux rejoué, filtre et pré-processing, post-processing et canal d'alerte, caméra et mode capteur (FPS fixé), nombre de répétitions, boîtier, alimentation de référence, version des logiciels.
 
-**Variées** : plateforme, format numérique (selon la matrice), résolution d'entrée (320 / 640), mode d'alimentation (Jetson : modes `nvpmodel` disponibles pour la variante 4 Go ; Pi : gouverneur fixé), température ambiante (17 / 40 °C), distance de la balle (portée par le dataset).
+**Variées** : plateforme, format numérique (selon la matrice), résolution d'entrée (320 / 640), mode d'alimentation, température ambiante (17 / 40 °C), distance de la balle (portée par le dataset).
 
 
 ## Metrics
@@ -139,7 +137,6 @@ Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de co
 **Alimentation et mesure**
 - Phases 1 à 3 : alimentation stabilisée de référence, avec wattmètre en série (USB-C ou DC), même alimentation, mêmes câbles et même port pour tous. Échantillonnage de puissance ≥ 10 Hz, enregistré.
 - Phase 4 : alimentation réelle par la LiPo 3S (9,0 à 12,6 V), wattmètre entre la batterie et la plateforme. Les Raspberry Pi demandent un convertisseur 5 V dont le rendement est inclus dans la mesure. Vérifier dans la datasheet la plage d'entrée de la carte J401. Prévoir une coupure basse tension (≈ 3,3 V/cellule) pour protéger la batterie et éviter les brownouts, et décharger sous surveillance (sac anti-feu).
-- La puissance doit inclure caméra, ventilateur du Jetson et radio éventuelle.
 
 **Plateforme**
 - Gouverneur CPU et mode d'alimentation fixés, services inutiles arrêtés, même version d'OS et de bibliothèques, ventilation/dissipation notée pour chaque plateforme.
