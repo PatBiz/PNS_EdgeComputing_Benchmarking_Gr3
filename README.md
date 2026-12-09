@@ -43,3 +43,16 @@ recall en fonction de la distance (0,5 - 2 m), une courbe par plateforme et par 
 latence p95 en fonction de la résolution d'entrée, avec une ligne à 200 ms ;
 FPS et température en fonction du temps à 40 °C (throttling).
 Lis ensuite les abaques à l'envers : pars de tes exigences et liste les configurations faisables.
+
+## Affinage du modèle (YOLO26n → balle de tennis)
+
+1. Télécharger le dataset Mendeley « Object Detection - Tennis Ball » (CC BY 4.0, DOI 10.17632/ppr8rdw98w.2) avec le bouton « Download All », puis le décompresser dans `data_raw/mendeley/`.
+2. Convertir en dataset YOLO 1 classe (train/val) :
+   `python prepare_dataset.py --src data_raw/mendeley --out datasets/ball`
+3. Affiner :
+   `python train_ball.py --data datasets/ball/ball.yaml`
+   (test rapide : `--epochs 3 --imgsz 320`)
+4. Résultat : `models/ball_yolo26n.pt` + métriques dans `models/ball_yolo26n.json`, courbes dans `runs/train/ball_yolo26n/`.
+5. Tester : `python detect_ball.py --backend ultralytics --model models/ball_yolo26n.pt --source 0 --imgsz 320 --show`
+
+Les jeux de calibration INT8 et de test viennent de nos propres images (caméra de la plateforme), jamais du dataset public.
