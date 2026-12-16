@@ -103,20 +103,11 @@ Produire des abaques qui disent, pour chaque plateforme et chaque configuration,
 
 **Matrice de configurations** (tous les formats ne sont pas disponibles partout, donc pas de plan factoriel complet)
 
-<<<<<<< HEAD
-| Plateforme | Runtime | Formats testés | Pré-processing exécuté sur |
-|---|---|---|---|
-| Raspberry Pi 4 | ONNX Runtime, CPUExecutionProvider (principal) ; NCNN en comparaison optionnelle | FP32, INT8 (QDQ statique, calibration disjointe) | CPU |
-| Raspberry Pi 5 + Hailo | HailoRT (modèle compilé HEF) | INT8 | CPU hôte (inférence sur Hailo) |
-=======
 | Plateforme             | Formats testés                | Pré-processing | Inférence              | Framework d'inférence                        | Post-processing |
 |------------------------|-------------------------------|----------------|------------------------|----------------------------------------------|-----------------|
 | Raspberry Pi 4         | FP32, INT8 (FP16 si supporté) | CPU            | CPU                    | ONNX Runtime avec `XNNPACKExecutionProvider` | CPU             |
 | Raspberry Pi 5 + Hailo | INT8                          | CPU            | NPU Hailo-8L (13 TOPS) | HailoRT (modèle compilé HEF)                 | CPU             |
-<!-- TODO: ... -->
-| Jetson Orin Nano 4 Go  | TensorRT                               | FP16, INT8 (FP32 en référence) | CPU (référence), GPU en option |
-
->>>>>>> f376d64b737ce3d8cf45c7dce8ae2bdbd28f8880
+| Jetson Orin Nano 4 Go  | FP16, INT8 (FP32 en référence)| CPU            | GPU                    | TensorRT                                     | CPU             |
 
 Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de conversion (notamment la compilation Hailo). Si un export échoue, noter la configuration comme « non faisable » plutôt que la retirer en silence.
 
