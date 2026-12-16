@@ -105,7 +105,7 @@ Produire des abaques qui disent, pour chaque plateforme et chaque configuration,
 
 | Plateforme | Runtime | Formats testés | Pré-processing exécuté sur |
 |---|---|---|---|
-| Raspberry Pi 4 | CPU (ex. ONNX Runtime / NCNN / TFLite) | FP32, INT8 (FP16 si supporté) | CPU |
+| Raspberry Pi 4 | ONNX Runtime, CPUExecutionProvider (principal) ; NCNN en comparaison optionnelle | FP32, INT8 (QDQ statique, calibration disjointe) | CPU |
 | Raspberry Pi 5 + Hailo | HailoRT (modèle compilé HEF) | INT8 | CPU hôte (inférence sur Hailo) |
 | Jetson Orin Nano 4 Go | TensorRT | FP16, INT8 (FP32 en référence) | CPU (référence), GPU en option |
 

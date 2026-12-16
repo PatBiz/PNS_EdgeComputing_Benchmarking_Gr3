@@ -3,13 +3,15 @@
 export_models.py - Export et compilation multi-plateformes depuis un poids PyTorch (.pt).
 
 Formats générés selon la cible :
-  - RPi 4 / RPi 5 (CPU) : ONNX (FP32 / INT8 QDQ via calibration disjointe), NCNN
+  - RPi 4 / RPi 5 (CPU) : ONNX Runtime = runtime principal (FP32 / INT8 QDQ via calibration disjointe) ;
+                          NCNN seulement en comparaison optionnelle (--formats ncnn)
   - Jetson Orin (GPU)   : TensorRT .engine (FP32, FP16, INT8 avec jeu de calibration disjoint), ONNX
   - RPi 5 + Hailo       : Export ONNX propre + instructions/gabarit compilation HEF (sur hôte x86_64)
 
 Exemple :
-  python export_models.py --weights yolo26n.pt --imgsz 320 640 --formats onnx ncnn
-  python export_models.py --weights yolo26n.pt --imgsz 320 640 --formats engine_fp16 engine_int8 --calib-yaml data_calib.yaml
+  python export_models.py --weights models/ball_yolo26n.pt --imgsz 320 640 --formats onnx onnx_int8
+  python export_models.py --weights models/ball_yolo26n.pt --imgsz 320 --formats ncnn   # comparaison optionnelle
+  python export_models.py --weights models/ball_yolo26n.pt --imgsz 320 640 --formats engine_fp16 engine_int8 --calib-yaml data_calib.yaml
 """
 
 from __future__ import annotations
@@ -147,7 +149,7 @@ def main() -> None:
     p.add_argument(
         "--formats",
         nargs="+",
-        default=["onnx", "ncnn"],
+        default=["onnx"],
         choices=["onnx", "onnx_int8", "ncnn", "engine_fp32", "engine_fp16", "engine_int8", "hailo_info"],
     )
     p.add_argument("--out-dir", default="models")

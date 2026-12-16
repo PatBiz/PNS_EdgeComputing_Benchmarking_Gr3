@@ -45,6 +45,8 @@ Concevoir, caractériser et sélectionner une chaîne de perception embarquée t
 
 *Note sur la compilation / plateformes :* ONNX Runtime (`CPUExecutionProvider`, `CUDAExecutionProvider`, `TensorrtExecutionProvider`), Ultralytics AutoBackend (PyTorch, NCNN, TensorRT), Hailo Dataflow Compiler -> `.hef` (`HailoRT`), et extensibilité vers Apache TVM / microTVM (pour cibles MCU type NXP FRDM-MCXN947 si intégrées ultérieurement).
 
+*Runtime principal sur Raspberry Pi 4 / 5 (CPU) :* **ONNX Runtime** (`CPUExecutionProvider`), en FP32 et en INT8 (QDQ statique). NCNN n'est conservé qu'en comparaison optionnelle (export avec `--formats ncnn`). Tous les exports partent du modèle affiné `models/ball_yolo26n.pt`.
+
 ### 2.2 Gestion rigoureuse des jeux de données
 1. **Jeu d'entraînement (`train` / `val`)** : images réelles de la balle entre $0{,}5\text{ m}$ et $2{,}0\text{ m}$, multi-éclairages (naturel, néon, ombre) et multi-fonds.
 2. **Jeu de calibration (`calib`) — STRICTEMENT DISJOINT du jeu de test** : 100 à 300 images représentatives servant exclusivement à la calibration de la quantification **INT8** (TensorRT PTQ / Hailo DFC). **Règle impérative :** aucune image de `test` ne doit apparaître dans `calib`, sous peine de surestimer la précision sur cible.
@@ -84,7 +86,7 @@ Le prétraitement est figé dans `detect_ball.py` (vérifié par `check_preproce
 | **Modèle** | `yolo26n`, `yolov8n`, `ssd_mobilenet_v2` |
 | **Résolution d'entrée (`imgsz`)** | `320` ($320 \times 320$), `640` ($640 \times 640$) |
 | **Précision / Quantification** | `FP32`, `FP16` (Orin/ONNX GPU), `INT8` (Orin TRT PTQ, Hailo HEF, ONNX QDQ) + option *pruning* |
-| **Runtime / Compilation** | `ultralytics` (.pt / .ncnn / .engine), `onnx` (ORT CPU/CUDA/TRT), `hailo` (HailoRT) |
+| **Runtime / Compilation** | `onnx` (ORT CPU, principal sur RPi ; CUDA/TRT sur Orin), `ultralytics` (.engine TensorRT ; .ncnn en option), `hailo` (HailoRT) |
 | **Mode d'exécution pipeline** | `sequential` (mono-thread bloquant) vs `pipelined` (capture+pre // infer // post en threads parallèles) |
 | **Mode d'alimentation / Governor** | RPi : `ondemand` vs `performance` ; Jetson Orin : `nvpmodel` (ex. 7W / 15W / MAXN) + `jetson_clocks` |
 | **Charge scène** | `0_ball` vs `1_ball` vs `100_balls` |
