@@ -10,17 +10,18 @@ Déployer un modèle de détection de balle sur une caméra alimentée par batte
 Quelle plateforme edge est la plus adaptée parmi :
 - Raspberry Pi 4
 - Raspberry Pi 5 + Hailo
+- Jetson Orin Nano 4 Go (carte reComputer J401, dissipateur + ventilateur, boîtier alu)
 
 Quelle configuration (format numérique, résolution d'entrée, mode d'alimentation) conserver sur la plateforme retenue ?
 
 ## Exigences
 
-| Exigence | Valeur | Type |
-|---|---|---|
-| Réactivité (bout en bout, p95) | ≤ 500 ms (objectif : ≤ 200 ms) | Éliminatoire / Objectif |
-| Autonomie | ≥ 20 min en fonctionnement continu sur LiPo 11,1 V 1800 mAh (LB-012), marge visée : 25 min | Éliminatoire |
-| Qualité de détection (0,5 à 2 m) | recall ≥ 80 % | Éliminatoire |
-| Stabilité thermique à 40 °C | throttling thermique < 85% | Objectif |
+| Exigence                         | Valeur                                                                                     | Type                    |
+|----------------------------------|--------------------------------------------------------------------------------------------|-------------------------|
+| Réactivité (bout en bout, p95)   | ≤ 500 ms (objectif : ≤ 200 ms)                                                             | Éliminatoire / Objectif |
+| Autonomie                        | ≥ 20 min en fonctionnement continu sur LiPo 11,1 V 1800 mAh (LB-012), marge visée : 25 min | Éliminatoire            |
+| Qualité de détection (0,5 à 2 m) | recall ≥ 80 %                                                                              | Éliminatoire            |
+| Stabilité thermique à 40 °C      | throttling thermique < 85%                                                                 | Objectif                |
 
 Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 80 % utilisable et ≈ 90 % de rendement de conversion, on obtient ≈ 40 W de puissance moyenne maximale pour 20 min, et ≈ 30 W pour 30 min. À confirmer par le test de décharge réel.
 
@@ -35,13 +36,13 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 
 # Pipeline évalué
 
-| Phase | Rôle | Début → fin |
-|---|---|---|
-| Acquisition | Capture de l'image | t0 → t1 |
-| Pré-processing | Transformation de l'image en « edge » par filtre passe-haut | t1 → t2 |
-| Inférence | Détection de la balle (transfert + calcul + transfert retour) | t2 → t3 |
-| Post-processing | Décodage des sorties, seuil, règle de confirmation, envoi de l'alerte | t3 → t4 |
-| Réception (mesure uniquement) | L'alerte arrive chez le récepteur | t4 → t5 |
+| Phase                         | Rôle                                                                  | Début → fin |
+|-------------------------------|-----------------------------------------------------------------------|-------------|
+| Acquisition                   | Capture de l'image                                                    | t0 → t1     |
+| Pré-processing                | Transformation de l'image en « edge » par filtre passe-haut           | t1 → t2     |
+| Inférence                     | Détection de la balle (transfert + calcul + transfert retour)         | t2 → t3     |
+| Post-processing               | Décodage des sorties, seuil, règle de confirmation, envoi de l'alerte | t3 → t4     |
+| Réception (mesure uniquement) | L'alerte arrive chez le récepteur                                     | t4 → t5     |
 
 ## Définition des timestamps
 
@@ -61,7 +62,7 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 
 ## Choix d'implémentation à figer et documenter
 
-- **Pré-processing** : niveaux de gris → redimensionnement → filtre passe-haut (ex. Laplacien, taille de noyau fixée) → normalisation → réplication sur 3 canaux si le modèle l'exige. Même version d'OpenCV, même nombre de threads sur toutes les plateformes. Une variante accélérée peut être testée à part, mais la référence reste l'implémentation CPU identique.
+- **Pré-processing** : niveaux de gris → redimensionnement → filtre passe-haut (ex. Laplacien, taille de noyau fixée) → normalisation → réplication sur 3 canaux si le modèle l'exige. Même version d'OpenCV, même nombre de threads sur toutes les plateformes. Une variante accélérée (GPU/VPI sur Jetson) peut être testée à part, mais la référence reste l'implémentation CPU identique.
 - **Inférence** : YOLO26n, **entraîné ou affiné sur des images déjà filtrées** avec exactement le même filtre que celui du déploiement. Le filtre fait partie du contrat du modèle. Un modèle entraîné sur des images normales ne marchera pas sur des images edge.
 - **Post-processing** : seuil de confiance, NMS si l'export n'est pas end-to-end, et règle de confirmation (ex. N images consécutives). Cette règle ajoute de la latence, donc elle est fixée et rapportée. Canal d'alerte fixé (ex. UDP ou MQTT, taille de message, lien Ethernet), identique sur chaque plateforme.
 - **Architecture logicielle** : boucle séquentielle, une image en vol, politique « dernière image » (les anciennes sont écartées). Mode pipeline parallèle éventuellement testé à part pour le débit.
@@ -73,17 +74,17 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 
 Produire des abaques qui disent, pour chaque plateforme et chaque configuration, si les exigences sont tenues et avec quelle marge.
 
-| Abaque | Ce qu'il permet d'observer |
-|---|---|
-| Recall vs distance (0,5 à 2 m), une courbe par plateforme × résolution | Où la détection décroche, et ce que coûte la baisse de résolution |
-| Recall/mAP par format numérique (FP32/FP16/INT8), par plateforme | Coût réel de la quantification sur chaque matériel |
-| Latence p95 vs résolution, lignes à 200 ms et 500 ms | Configurations faisables par plateforme |
-| Latence par phase (barres empilées pré / inférence / post) par configuration | Phase dominante, donc où optimiser |
-| CDF de la latence bout en bout | Queue de distribution (p95/p99), risque de dépassement |
-| FPS et température vs temps à 40 °C | Throttling et régime soutenu |
-| Puissance vs FPS, et mJ/image vs résolution | Efficacité énergétique et point de fonctionnement optimal |
-| Autonomie mesurée (min) vs configuration, avec ligne à 20 min | Validation de la contrainte batterie |
-| Front de Pareto recall × mJ/image (et recall × latence p95) | Choix final : configurations non dominées |
+| Abaque                                                                       | Ce qu'il permet d'observer                                        |
+|------------------------------------------------------------------------------|-------------------------------------------------------------------|
+| Recall vs distance (0,5 à 2 m), une courbe par plateforme × résolution       | Où la détection décroche, et ce que coûte la baisse de résolution |
+| Recall/mAP par format numérique (FP32/FP16/INT8), par plateforme             | Coût réel de la quantification sur chaque matériel                |
+| Latence p95 vs résolution, lignes à 200 ms et 500 ms                         | Configurations faisables par plateforme                           |
+| Latence par phase (barres empilées pré / inférence / post) par configuration | Phase dominante, donc où optimiser                                |
+| CDF de la latence bout en bout                                               | Queue de distribution (p95/p99), risque de dépassement            |
+| FPS et température vs temps à 40 °C                                          | Throttling et régime soutenu                                      |
+| Puissance vs FPS, et mJ/image vs résolution                                  | Efficacité énergétique et point de fonctionnement optimal         |
+| Autonomie mesurée (min) vs configuration, avec ligne à 20 min                | Validation de la contrainte batterie                              |
+| Front de Pareto recall × mJ/image (et recall × latence p95)                  | Choix final : configurations non dominées                         |
 
 
 ## Workload (modèle + données)
@@ -102,10 +103,20 @@ Produire des abaques qui disent, pour chaque plateforme et chaque configuration,
 
 **Matrice de configurations** (tous les formats ne sont pas disponibles partout, donc pas de plan factoriel complet)
 
+<<<<<<< HEAD
 | Plateforme | Runtime | Formats testés | Pré-processing exécuté sur |
 |---|---|---|---|
 | Raspberry Pi 4 | ONNX Runtime, CPUExecutionProvider (principal) ; NCNN en comparaison optionnelle | FP32, INT8 (QDQ statique, calibration disjointe) | CPU |
 | Raspberry Pi 5 + Hailo | HailoRT (modèle compilé HEF) | INT8 | CPU hôte (inférence sur Hailo) |
+=======
+| Plateforme             | Formats testés                | Pré-processing | Inférence              | Framework d'inférence                        | Post-processing |
+|------------------------|-------------------------------|----------------|------------------------|----------------------------------------------|-----------------|
+| Raspberry Pi 4         | FP32, INT8 (FP16 si supporté) | CPU            | CPU                    | ONNX Runtime avec `XNNPACKExecutionProvider` | CPU             |
+| Raspberry Pi 5 + Hailo | INT8                          | CPU            | NPU Hailo-8L (13 TOPS) | HailoRT (modèle compilé HEF)                 | CPU             |
+<!-- TODO: ... -->
+| Jetson Orin Nano 4 Go  | TensorRT                               | FP16, INT8 (FP32 en référence) | CPU (référence), GPU en option |
+
+>>>>>>> f376d64b737ce3d8cf45c7dce8ae2bdbd28f8880
 
 Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de conversion (notamment la compilation Hailo). Si un export échoue, noter la configuration comme « non faisable » plutôt que la retirer en silence.
 
@@ -114,7 +125,7 @@ Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de co
 
 **Fixées** : architecture du modèle, dataset et flux rejoué, filtre et pré-processing, post-processing et canal d'alerte, caméra et mode capteur (FPS fixé), nombre de répétitions, boîtier, alimentation de référence, version des logiciels.
 
-**Variées** : plateforme, format numérique (selon la matrice), résolution d'entrée (320 / 640), mode d'alimentation, température ambiante (17 / 40 °C), distance de la balle (portée par le dataset).
+**Variées** : plateforme, format numérique (selon la matrice), résolution d'entrée (320 / 640), mode d'alimentation (Jetson : modes `nvpmodel` disponibles pour la variante 4 Go ; Pi : gouverneur fixé), température ambiante (17 / 40 °C), distance de la balle (portée par le dataset).
 
 
 ## Metrics
@@ -137,6 +148,7 @@ Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de co
 **Alimentation et mesure**
 - Phases 1 à 3 : alimentation stabilisée de référence, avec wattmètre en série (USB-C ou DC), même alimentation, mêmes câbles et même port pour tous. Échantillonnage de puissance ≥ 10 Hz, enregistré.
 - Phase 4 : alimentation réelle par la LiPo 3S (9,0 à 12,6 V), wattmètre entre la batterie et la plateforme. Les Raspberry Pi demandent un convertisseur 5 V dont le rendement est inclus dans la mesure. Vérifier dans la datasheet la plage d'entrée de la carte J401. Prévoir une coupure basse tension (≈ 3,3 V/cellule) pour protéger la batterie et éviter les brownouts, et décharger sous surveillance (sac anti-feu).
+- La puissance doit inclure caméra, ventilateur du Jetson et radio éventuelle.
 
 **Plateforme**
 - Gouverneur CPU et mode d'alimentation fixés, services inutiles arrêtés, même version d'OS et de bibliothèques, ventilation/dissipation notée pour chaque plateforme.
@@ -183,13 +195,13 @@ Autres règles :
 
 ### Montée en charge (pour contenir la combinatoire)
 
-| Phase | Contenu | Durée par config. |
-|---|---|---|
-| 0. Validation | Modèle entraîné sur images filtrées, exports réussis, qualité vérifiée sur PC puis sur cible, pipeline fonctionnel de bout en bout | n/a |
-| 1. Tri rapide | Toutes les configurations, 17 °C, 1 run de 3 min : on écarte celles qui dépassent 500 ms ou ratent le seuil de qualité | 3 min |
-| 2. Caractérisation | Configurations restantes : 5 répétitions de 10 min, à 17 °C, tous formats et résolutions | 5 × 10 min |
-| 3. Contraintes sévères | Configurations retenues : 40 °C, modes d'alimentation | 5 × 10 min |
-| 4. Autonomie réelle | Finalistes (≈ 2 à 3), sur la LiPo réelle, batterie pleine, jusqu'à la tension de coupure, au moins 2 décharges | jusqu'à coupure |
+| Phase                  | Contenu                                                                                                                            | Durée par config. |
+|------------------------|------------------------------------------------------------------------------------------------------------------------------------|-------------------|
+| 0. Validation          | Modèle entraîné sur images filtrées, exports réussis, qualité vérifiée sur PC puis sur cible, pipeline fonctionnel de bout en bout | n/a               |
+| 1. Tri rapide          | Toutes les configurations, 17 °C, 1 run de 3 min : on écarte celles qui dépassent 500 ms ou ratent le seuil de qualité             | 3 min             |
+| 2. Caractérisation     | Configurations restantes : 5 répétitions de 10 min, à 17 °C, tous formats et résolutions                                           | 5 × 10 min        |
+| 3. Contraintes sévères | Configurations retenues : 40 °C, modes d'alimentation                                                                              | 5 × 10 min        |
+| 4. Autonomie réelle    | Finalistes (≈ 2 à 3), sur la LiPo réelle, batterie pleine, jusqu'à la tension de coupure, au moins 2 décharges                     | jusqu'à coupure   |
 
 
 ## Analyze
