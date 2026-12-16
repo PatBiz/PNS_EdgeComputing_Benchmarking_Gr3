@@ -60,12 +60,16 @@ Concevoir, caractériser et sélectionner une chaîne de perception embarquée t
 4. **Caméra en direct (`picam` / USB `0`)** : utilisée **uniquement** pour mesurer l'étape capteur (latence d'acquisition V4L2/libcamera) et la latence physique de bout en bout (repère lumineux LED ou horloge écran filmée).
 
 ### 2.3 Prétraitement invariant multi-plateformes
-Le prétraitement est figé dans `detect_ball.py` (vérifié par `check_preprocess.py`) et consigné dans `<out>.meta.json` :
+Le prétraitement est figé dans `detect_ball.py` et `benchmark/detect_ball_bench.py` (option `--preproc rgb`, valeur par défaut ; vérifié par `check_preprocess.py`) et consigné dans `<out>.meta.json` :
 1. **Redimensionnement :** `letterbox` conservant le ratio d'aspect (`cv2.INTER_LINEAR`), padding centré gris `(114, 114, 114)` jusqu'à `imgsz × imgsz`.
 2. **Conversion colorimétrique :** `BGR -> RGB`.
 3. **Normalisation & layout :**
    - Backends flottants (CPU/GPU/ONNX/TRT/NCNN) : `/ 255.0` $\to$ `float32 [0, 1]`, tenseur `NCHW (1, 3, H, W)`.
    - Backend Hailo (`.hef`) : `uint8` brut, tenseur `NHWC (1, H, W, 3)` (normalisation intégrée au graphe `.hef`).
+
+*Variante `--preproc edge`* (niveaux de gris → passe-haut Laplacien → 3 canaux) : conservée pour mémoire, **non utilisée** — elle n'est valide qu'avec un modèle entraîné sur images filtrées, ce qui n'est pas le cas de `ball_yolo26n`.
+
+*Distance de la balle* (post-processing, avant t3) : `postprocessing.py`, modèle sténopé `Z = f · D / d` (D = 6,7 cm), focale `f` calibrée à 0,5 / 1 / 2 m (`camera.json`, option `--camera`) ; à défaut, valeurs de la Pi Camera v2 (IMX219, 3,04 mm / 1,12 µm → f ≈ 2714 px à 3280 px de large, mise à l'échelle selon la résolution). Colonnes CSV : `depth_m`, `range_m`, `azimuth_deg`, `range_smooth_m`, `ball_truncated`.
 
 ---
 

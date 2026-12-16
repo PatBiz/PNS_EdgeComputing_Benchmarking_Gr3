@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """
 detect_ball_bench.py - Pipeline de benchmark conforme à protocol.md :
-  - Pré-processing figé : niveaux de gris -> letterbox -> filtre passe-haut (Laplacien)
-    -> normalisation -> réplication 3 canaux si requis (même OpenCV & threads).
+  - Pré-processing figé (--preproc) :
+      rgb  (défaut, correspond à ball_yolo26n) : letterbox -> BGR->RGB -> /255
+      edge (ancienne variante) : niveaux de gris -> letterbox -> passe-haut Laplacien
+           -> normalisation -> réplication 3 canaux (modèle entraîné sur images filtrées)
+    Même OpenCV et mêmes threads sur toutes les plateformes.
+  - Distance de la balle (postprocessing.py) : camera.json (--camera) si fourni,
+    sinon valeurs d'une Pi Camera v2 ; --no-distance pour désactiver.
   - Boucle séquentielle par défaut ("une image en vol", politique "dernière image") ;
     option --pipelined disponible séparément pour tester le débit.
   - Chargement des séquences rejouées en RAM pour éviter les effets disque.
@@ -34,6 +39,12 @@ import numpy as np
 _BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BENCH_DIR not in sys.path:
     sys.path.insert(0, _BENCH_DIR)
+_ROOT_DIR = os.path.dirname(_BENCH_DIR)
+if _ROOT_DIR not in sys.path:
+    sys.path.append(_ROOT_DIR)
+
+from postprocessing import (TENNIS_BALL_DIAMETER_M, CameraModel, DistanceSmoother,  # noqa: E402
+                            estimate_distance)
 
 try:
     from hardware_monitor import HardwareMonitor, max_rss_mb
@@ -86,6 +97,21 @@ def letterbox_gray(img_bgr: np.ndarray, size: int) -> Tuple[np.ndarray, float, T
     return out, r, (left, top)
 
 
+def letterbox_bgr(img_bgr: np.ndarray, size: int) -> Tuple[np.ndarray, float, Tuple[int, int]]:
+    """Redimensionne en gardant le ratio et ajoute un padding centré gris (114) - image couleur."""
+    h, w = img_bgr.shape[:2]
+    r = min(size / h, size / w)
+    nw, nh = int(round(w * r)), int(round(h * r))
+    if (nw, nh) != (w, h):
+        img_bgr = cv2.resize(img_bgr, (nw, nh), interpolation=INTERP)
+    px, py = (size - nw) / 2.0, (size - nh) / 2.0
+    top, bottom = int(round(py - 0.1)), int(round(py + 0.1))
+    left, right = int(round(px - 0.1)), int(round(px + 0.1))
+    out = cv2.copyMakeBorder(img_bgr, top, bottom, left, right,
+                             cv2.BORDER_CONSTANT, value=(PAD_VALUE,) * 3)
+    return out, r, (left, top)
+
+
 def highpass_filter(gray_lb: np.ndarray, ksize: int = 3) -> np.ndarray:
     """Filtre passe-haut Laplacien normalisé en uint8 [0, 255] sur image en niveaux de gris."""
     lap = cv2.Laplacian(gray_lb, ddepth=cv2.CV_32F, ksize=ksize)
@@ -104,15 +130,20 @@ def preprocess(
     layout: str,
     hp_ksize: int = 3,
     replicate_3ch: bool = True,
+    mode: str = "rgb",
 ) -> Tuple[np.ndarray, float, Tuple[int, int]]:
-    """layout = 'nchw_float', 'nchw_float16' ou 'nhwc_uint8' (Hailo)."""
-    lb, r, pad = letterbox_gray(img_bgr, size)
-    hp = highpass_filter(lb, ksize=hp_ksize)  # (H, W) uint8 normalisé [0, 255]
-
-    if replicate_3ch:
-        img_3ch = np.repeat(hp[:, :, None], 3, axis=2)  # (H, W, 3)
+    """layout = 'nchw_float', 'nchw_float16' ou 'nhwc_uint8' (Hailo).
+    mode = 'rgb' (défaut, modèle entraîné sur images couleur) ou 'edge' (passe-haut)."""
+    if mode == "rgb":
+        lb, r, pad = letterbox_bgr(img_bgr, size)
+        img_3ch = cv2.cvtColor(lb, cv2.COLOR_BGR2RGB)  # (H, W, 3) uint8
     else:
-        img_3ch = hp[:, :, None]
+        lb, r, pad = letterbox_gray(img_bgr, size)
+        hp = highpass_filter(lb, ksize=hp_ksize)  # (H, W) uint8 normalisé [0, 255]
+        if replicate_3ch:
+            img_3ch = np.repeat(hp[:, :, None], 3, axis=2)  # (H, W, 3)
+        else:
+            img_3ch = hp[:, :, None]
 
     if layout == "nhwc_uint8":
         x = np.ascontiguousarray(img_3ch[None], dtype=np.uint8)
@@ -540,7 +571,16 @@ def main() -> None:
     p.add_argument("--model", required=True)
     p.add_argument("--source", required=True, help="vidéo, dossier d'images, index caméra, ou 'picam'")
     p.add_argument("--imgsz", type=int, default=320)
-    p.add_argument("--hp-ksize", type=int, default=3, help="taille de noyau du filtre passe-haut Laplacien")
+    p.add_argument("--preproc", choices=["rgb", "edge"], default="rgb",
+                   help="rgb (défaut, ball_yolo26n) ou edge (passe-haut, modèle entraîné sur images filtrées)")
+    p.add_argument("--hp-ksize", type=int, default=3, help="taille de noyau du filtre passe-haut Laplacien (mode edge)")
+    p.add_argument("--camera", help="camera.json (postprocessing.py calibrate) pour la distance de la balle")
+    p.add_argument("--hfov", type=float, help="à défaut de --camera : champ de vision horizontal (degrés)")
+    p.add_argument("--no-distance", action="store_true",
+                   help="désactive la distance (par défaut : valeurs d'une Pi Camera v2)")
+    p.add_argument("--ball-diameter", type=float, default=TENNIS_BALL_DIAMETER_M, help="m")
+    p.add_argument("--diam-method", choices=["mean", "max", "min"], default="mean")
+    p.add_argument("--smooth", type=int, default=5, help="médiane glissante de la distance (1 = aucune)")
     p.add_argument("--no-replicate-3ch", action="store_true", help="garde 1 canal au lieu de répliquer sur 3 canaux")
     p.add_argument("--confirm-n", type=int, default=1, help="nombre d'images consécutives pour confirmer l'alerte")
     p.add_argument("--alert-mode", choices=["none", "udp", "mqtt"], default="none")
@@ -591,6 +631,17 @@ def main() -> None:
         sys.exit("Source vide")
     src.rewind()
 
+    fh0, fw0 = first_frame.shape[:2]
+    cam: Optional[CameraModel] = None
+    if args.camera:
+        cam = CameraModel.from_json(args.camera).scaled_to(fw0, fh0)
+    elif args.hfov:
+        cam = CameraModel.from_fov(fw0, fh0, args.hfov)
+    elif not args.no_distance:
+        cam = CameraModel.pi_camera_v2(fw0, fh0)
+    smoother = DistanceSmoother(args.smooth) if args.smooth > 1 else None
+    last_dist: Tuple[Any, Any] = (None, None)  # (BallMeasurement, distance lissée) de la dernière image
+
     hw = HardwareMonitor() if HardwareMonitor is not None else None
     platform_info = hw.platform_info if hw is not None else {
         "target": "generic",
@@ -632,6 +683,11 @@ def main() -> None:
         "cy",
         "bw",
         "bh",
+        "depth_m",
+        "range_m",
+        "azimuth_deg",
+        "range_smooth_m",
+        "ball_truncated",
         "dropped_total",
         "cpu_temp_c",
         "hailo_temp_c",
@@ -671,22 +727,28 @@ def main() -> None:
         src_name: str,
         video_ms: float,
         t1_ns: int,
-        precomputed: Optional[Tuple[np.ndarray, float, Tuple[int, int], int, int]] = None,
+        precomputed: Optional[Tuple[np.ndarray, float, Tuple[int, int], int, int, Any]] = None,
     ) -> Tuple[int, int, int, int, np.ndarray, Any, Any, Any, Any, Any, int]:
-        nonlocal streak
+        nonlocal streak, last_dist
         if precomputed is None:
-            x, r, pad = preprocess(frame, args.imgsz, backend.layout, args.hp_ksize, replicate_3ch)
+            x, r, pad = preprocess(frame, args.imgsz, backend.layout, args.hp_ksize, replicate_3ch, args.preproc)
             t2_ns = time.perf_counter_ns()
             t_inf0 = t2_ns
             raw = backend.infer(x)
             t_inf1 = time.perf_counter_ns()
         else:
-            x, r, pad, t2_ns, t_inf1 = precomputed
+            x, r, pad, t2_ns, t_inf1, raw = precomputed
             t_inf0 = t2_ns
 
         dets, score, cx, cy, bw, bh, streak, confirmed = _postprocess_and_confirm(
             raw, args.conf, args.iou, args.classes, r, pad, frame.shape, streak, args.confirm_n
         )
+        meas = None
+        if cam is not None and len(dets):
+            meas = estimate_distance(dets[dets[:, 4].argmax()][:4], cam, args.ball_diameter, args.diam_method)
+        rng_s = smoother.update(meas.range_m if meas else None) if smoother is not None \
+            else (meas.range_m if meas else None)
+        last_dist = (meas, rng_s)
         t3_ns = time.perf_counter_ns()
 
         if confirmed:
@@ -697,6 +759,8 @@ def main() -> None:
                     "score": float(score) if score != "" else 0.0,
                     "cx": float(cx) if cx != "" else 0.0,
                     "cy": float(cy) if cy != "" else 0.0,
+                    "range_m": round(meas.range_m, 3) if meas else None,
+                    "azimuth_deg": round(meas.azimuth_deg, 2) if meas else None,
                 }
             )
         t4_ns = time.perf_counter_ns()
@@ -760,6 +824,11 @@ def main() -> None:
                 cy if cy == "" else f"{cy:.1f}",
                 bw if bw == "" else f"{bw:.1f}",
                 bh if bh == "" else f"{bh:.1f}",
+                f"{last_dist[0].depth_m:.3f}" if last_dist[0] else "",
+                f"{last_dist[0].range_m:.3f}" if last_dist[0] else "",
+                f"{last_dist[0].azimuth_deg:.2f}" if last_dist[0] else "",
+                f"{last_dist[1]:.3f}" if last_dist[1] is not None else "",
+                int(last_dist[0].truncated) if last_dist[0] else "",
                 dropped_snap,
                 _fmt(tel.get("cpu_temp_c"), ".2f"),
                 _fmt(tel.get("hailo_temp_c"), ".2f"),
@@ -861,7 +930,7 @@ def main() -> None:
                             src.rewind()
                             continue
                         break
-                    x, r, pad = preprocess(fr, args.imgsz, backend.layout, args.hp_ksize, replicate_3ch)
+                    x, r, pad = preprocess(fr, args.imgsz, backend.layout, args.hp_ksize, replicate_3ch, args.preproc)
                     t2_ns = time.perf_counter_ns()
                     item = (sname, vms, fr.shape, x, r, pad, t1_ns, t2_ns)
                     if q_infer.full():
@@ -923,7 +992,7 @@ def main() -> None:
                 sname, vms, oshape, x, r, pad, t1_ns, t2_ns, t_inf1, raw = item
                 dummy = np.empty(oshape, dtype=np.uint8)
                 _, t_inf0, t_inf1, t3_ns, t4_ns, dets, score, cx, cy, bw, bh, confirmed = process_one(
-                    dummy, sname, vms, t1_ns, precomputed=(x, r, pad, t2_ns, t_inf1)
+                    dummy, sname, vms, t1_ns, precomputed=(x, r, pad, t2_ns, t_inf1, raw)
                 )
                 with dropped_lock:
                     d_snap = dropped
@@ -976,20 +1045,32 @@ def main() -> None:
             "args": vars(args),
             "execution_mode": "pipelined" if args.pipelined else "sequential",
             "preprocessing": {
-                "steps": [
-                    "grayscale",
-                    "letterbox",
-                    "highpass_laplacian",
-                    "normalize",
-                    "replicate_3ch" if replicate_3ch else "single_ch",
-                ],
-                "hp_kernel": "Laplacian",
-                "hp_ksize": args.hp_ksize,
+                "mode": args.preproc,
+                "steps": (
+                    ["letterbox", "bgr_to_rgb", "normalize_0_1"]
+                    if args.preproc == "rgb"
+                    else [
+                        "grayscale",
+                        "letterbox",
+                        "highpass_laplacian",
+                        "normalize",
+                        "replicate_3ch" if replicate_3ch else "single_ch",
+                    ]
+                ),
+                "hp_kernel": "Laplacian" if args.preproc == "edge" else None,
+                "hp_ksize": args.hp_ksize if args.preproc == "edge" else None,
                 "interpolation": "INTER_LINEAR",
                 "pad_value": PAD_VALUE,
                 "layout": backend.layout,
                 "opencv_version": cv2.__version__,
                 "threads": args.threads,
+            },
+            "distance": None if cam is None else {
+                "camera": vars(cam),
+                "source": args.camera or (f"hfov={args.hfov}" if args.hfov else "pi_camera_v2 (défaut)"),
+                "ball_diameter_m": args.ball_diameter,
+                "diam_method": args.diam_method,
+                "smooth_window": args.smooth,
             },
             "confirmation_rule": {
                 "confirm_n_frames": args.confirm_n,

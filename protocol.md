@@ -39,9 +39,9 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 | Phase                         | Rôle                                                                  | Début → fin |
 |-------------------------------|-----------------------------------------------------------------------|-------------|
 | Acquisition                   | Capture de l'image                                                    | t0 → t1     |
-| Pré-processing                | Transformation de l'image en « edge » par filtre passe-haut           | t1 → t2     |
+| Pré-processing                | Letterbox, conversion BGR → RGB, normalisation                        | t1 → t2     |
 | Inférence                     | Détection de la balle (transfert + calcul + transfert retour)         | t2 → t3     |
-| Post-processing               | Décodage des sorties, seuil, règle de confirmation, envoi de l'alerte | t3 → t4     |
+| Post-processing               | Décodage, seuil, distance de la balle, confirmation, envoi de l'alerte | t3 → t4     |
 | Réception (mesure uniquement) | L'alerte arrive chez le récepteur                                     | t4 → t5     |
 
 ## Définition des timestamps
@@ -49,7 +49,7 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 - t0 : événement physique (balle affichée sur l'écran de test, horodatée).
 - t1 : image disponible en mémoire côté application.
 - t2 : image prétraitée prête à être envoyée au modèle.
-- t3 : sorties du modèle disponibles et décodées, décision prise (balle oui/non).
+- t3 : sorties du modèle disponibles et décodées, décision prise (balle oui/non, distance et azimut si la balle est détectée).
 - t4 : appel d'envoi de l'alerte retourné côté plateforme.
 - t5 : alerte reçue par le récepteur de test (même horloge que t0).
 
@@ -62,9 +62,11 @@ Budget de puissance : la batterie stocke ≈ 20 Wh (11,1 V × 1,8 Ah). Avec ≈ 
 
 ## Choix d'implémentation à figer et documenter
 
-- **Pré-processing** : niveaux de gris → redimensionnement → filtre passe-haut (ex. Laplacien, taille de noyau fixée) → normalisation → réplication sur 3 canaux si le modèle l'exige. Même version d'OpenCV, même nombre de threads sur toutes les plateformes. Une variante accélérée (GPU/VPI sur Jetson) peut être testée à part, mais la référence reste l'implémentation CPU identique.
-- **Inférence** : YOLO26n, **entraîné ou affiné sur des images déjà filtrées** avec exactement le même filtre que celui du déploiement. Le filtre fait partie du contrat du modèle. Un modèle entraîné sur des images normales ne marchera pas sur des images edge.
-- **Post-processing** : seuil de confiance, NMS si l'export n'est pas end-to-end, et règle de confirmation (ex. N images consécutives). Cette règle ajoute de la latence, donc elle est fixée et rapportée. Canal d'alerte fixé (ex. UDP ou MQTT, taille de message, lien Ethernet), identique sur chaque plateforme.
+- **Pré-processing** (`--preproc rgb`, défaut de `detect_ball_bench.py`) : letterbox au format d'entrée (ratio conservé, `INTER_LINEAR`, padding gris 114) → conversion BGR → RGB → normalisation `/255` en float32 NCHW (uint8 NHWC pour Hailo, normalisation intégrée au HEF). Paramètres enregistrés dans chaque `.meta.json`. Même version d'OpenCV, même nombre de threads sur toutes les plateformes. Une variante accélérée (GPU/VPI sur Jetson) peut être testée à part, mais la référence reste l'implémentation CPU identique.
+- **Inférence** : YOLO26n affiné sur la balle de tennis (`models/ball_yolo26n.pt`), **sur des images RGB**. Le pré-processing fait partie du contrat du modèle : il doit être identique à l'entraînement, à la calibration INT8 et au déploiement.
+  - *Variante « edge » abandonnée* (niveaux de gris → passe-haut Laplacien) : elle reste disponible (`--preproc edge`) mais exigerait un modèle entraîné sur images filtrées. Avec le modèle RGB, elle ne détecte la balle que sur ≈ 10 % des images d'un test synthétique, contre 100 % en RGB.
+- **Post-processing** : seuil de confiance, NMS si l'export n'est pas end-to-end, estimation de la distance de la balle, et règle de confirmation (ex. N images consécutives). Cette règle ajoute de la latence, donc elle est fixée et rapportée. Canal d'alerte fixé (ex. UDP ou MQTT, taille de message, lien Ethernet), identique sur chaque plateforme.
+- **Distance de la balle** (`postprocessing.py`) : modèle sténopé, distance = f × D / d, avec D = 6,7 cm (balle de tennis), d le diamètre apparent de la boîte (moyenne largeur/hauteur, dimension coupée ignorée au bord de l'image) et f la focale en pixels, **calibrée** à 0,5 / 1 / 2 m (`postprocessing.py calibrate` → `camera.json`). Sans calibration, valeurs constructeur de la Pi Camera v2 (IMX219 : focale 3,04 mm, pixels 1,12 µm → f ≈ 2714 px à 3280 px de large, mise à l'échelle selon la résolution ; HFOV ≈ 62,2°), valables seulement pour un mode capteur non recadré. Sorties : profondeur, distance euclidienne, azimut. Calcul fait avant t3, donc inclus dans la latence de post-processing. L'erreur de calibration par distance est reportée.
 - **Architecture logicielle** : boucle séquentielle, une image en vol, politique « dernière image » (les anciennes sont écartées). Mode pipeline parallèle éventuellement testé à part pour le débit.
 
 
@@ -89,12 +91,12 @@ Produire des abaques qui disent, pour chaque plateforme et chaque configuration,
 
 ## Workload (modèle + données)
 
-**Modèle** : YOLO26n, entraîné ou affiné sur la balle, sur images filtrées (voir plus haut).
+**Modèle** : YOLO26n affiné sur la balle, sur images RGB (dataset public Mendeley « Object Detection - Tennis Ball », CC BY 4.0, complété par nos images).
 
 **Dataset**
 - Photos prises entre 0,5 et 2 m, sous plusieurs éclairages et sur plusieurs fonds.
 - Trois jeux séparés : entraînement, calibration (quantification INT8) et test. La calibration ne doit jamais recouper le test, sinon l'accuracy est surestimée.
-- Tout le dataset est transformé avec le filtre de référence avant entraînement, calibration et test.
+- Aucune transformation préalable du dataset : le même pré-processing (letterbox RGB) est appliqué à l'entraînement, à la calibration et au test.
 
 **Flux rejoué**
 - Séquence enregistrée puis rejouée à l'identique sur chaque matériel, chargée en RAM pour éviter les effets du disque.
@@ -114,7 +116,7 @@ Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de co
 
 ## Variables
 
-**Fixées** : architecture du modèle, dataset et flux rejoué, filtre et pré-processing, post-processing et canal d'alerte, caméra et mode capteur (FPS fixé), nombre de répétitions, boîtier, alimentation de référence, version des logiciels.
+**Fixées** : architecture du modèle, dataset et flux rejoué, pré-processing (letterbox RGB) et calibration caméra (`camera.json`), post-processing et canal d'alerte, caméra et mode capteur (FPS fixé), nombre de répétitions, boîtier, alimentation de référence, version des logiciels.
 
 **Variées** : plateforme, format numérique (selon la matrice), résolution d'entrée (320 / 640), mode d'alimentation (Jetson : modes `nvpmodel` disponibles pour la variante 4 Go ; Pi : gouverneur fixé), température ambiante (17 / 40 °C), distance de la balle (portée par le dataset).
 
@@ -188,7 +190,7 @@ Autres règles :
 
 | Phase                  | Contenu                                                                                                                            | Durée par config. |
 |------------------------|------------------------------------------------------------------------------------------------------------------------------------|-------------------|
-| 0. Validation          | Modèle entraîné sur images filtrées, exports réussis, qualité vérifiée sur PC puis sur cible, pipeline fonctionnel de bout en bout | n/a               |
+| 0. Validation          | Modèle entraîné (RGB), exports réussis, qualité vérifiée sur PC puis sur cible, pipeline fonctionnel de bout en bout | n/a               |
 | 1. Tri rapide          | Toutes les configurations, 17 °C, 1 run de 3 min : on écarte celles qui dépassent 500 ms ou ratent le seuil de qualité             | 3 min             |
 | 2. Caractérisation     | Configurations restantes : 5 répétitions de 10 min, à 17 °C, tous formats et résolutions                                           | 5 × 10 min        |
 | 3. Contraintes sévères | Configurations retenues : 40 °C, modes d'alimentation                                                                              | 5 × 10 min        |
@@ -211,4 +213,4 @@ Autres règles :
 - Les abaques.
 - Recommandation : plateforme + configuration retenues, avec marges et risques.
 - Limites : biais écran/caméra, représentativité du dataset, une seule batterie testée, conditions thermiques simulées.
-- Annexes : versions logicielles, paramètres du filtre, commandes de conversion, données brutes.
+- Annexes : versions logicielles, paramètres du pré-processing (`.meta.json`), calibration caméra (`camera.json`), commandes de conversion, données brutes.

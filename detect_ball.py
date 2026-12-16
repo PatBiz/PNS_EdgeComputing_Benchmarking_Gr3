@@ -43,6 +43,9 @@ import time
 import cv2
 import numpy as np
 
+from postprocessing import (TENNIS_BALL_DIAMETER_M, CameraModel, DistanceSmoother,
+                            estimate_distance)
+
 PAD_VALUE = 114
 INTERP = cv2.INTER_LINEAR
 
@@ -300,16 +303,33 @@ def main():
     p.add_argument("--width", type=int), p.add_argument("--height", type=int)
     p.add_argument("--telemetry-period", type=float, default=0.5, help="s entre deux lectures temp/fréq")
     p.add_argument("--out", default="detections.csv")
+    g = p.add_argument_group("distance de la balle (postprocessing.py)")
+    g.add_argument("--camera", help="camera.json issu de `postprocessing.py calibrate` (recommandé)")
+    g.add_argument("--hfov", type=float, help="champ de vision horizontal en degrés")
+    g.add_argument("--no-distance", action="store_true",
+                   help="désactive la distance (par défaut : valeurs d'une Pi Camera v2)")
+    g.add_argument("--ball-diameter", type=float, default=TENNIS_BALL_DIAMETER_M, help="m")
+    g.add_argument("--diam-method", choices=["mean", "max", "min"], default="mean")
+    g.add_argument("--smooth", type=int, default=5, help="médiane glissante de la distance (1 = aucune)")
     p.add_argument("--show", action="store_true", help="affichage (fausse les mesures)")
     args = p.parse_args()
 
     backend = make_backend(args)
     src = Source(args.source, args.width, args.height)
+    cam = None          # caméra pour la distance, mise à l'échelle sur la 1re image
+    smoother = DistanceSmoother(args.smooth) if args.smooth > 1 else None
 
     # Préchauffage sur une image réelle
     ok, frame, _ = src.read()
     if not ok:
         sys.exit("Source vide")
+    fh, fw = frame.shape[:2]
+    if args.camera:
+        cam = CameraModel.from_json(args.camera).scaled_to(fw, fh)
+    elif args.hfov:
+        cam = CameraModel.from_fov(fw, fh, args.hfov)
+    elif not args.no_distance:
+        cam = CameraModel.pi_camera_v2(fw, fh)
     x, _, _ = preprocess(frame, args.imgsz, backend.layout)
     for _ in range(args.warmup):
         backend.infer(x)
@@ -333,11 +353,17 @@ def main():
         "platform": {"machine": platform.machine(), "python": platform.python_version(),
                      "node": platform.node()},
         "source_fps": src.fps,
+        "distance": None if cam is None else {
+            "camera": vars(cam),
+            "source": args.camera or (f"hfov={args.hfov}" if args.hfov else "pi_camera_v2 (défaut)"),
+            "ball_diameter_m": args.ball_diameter, "diam_method": args.diam_method,
+            "smooth_window": args.smooth},
     }
 
     fields = ["frame", "video_ms", "t_cap_start_ns", "t_cap_end_ns", "t_pre_end_ns",
               "t_inf_end_ns", "t_post_end_ns", "cap_ms", "pre_ms", "inf_ms", "post_ms",
-              "pipeline_ms", "n_det", "score", "cx", "cy", "bw", "bh", "dropped_total",
+              "pipeline_ms", "n_det", "score", "cx", "cy", "bw", "bh", "depth_m", "range_m",
+              "azimuth_deg", "range_smooth_m", "ball_truncated", "dropped_total",
               "cpu_temp_c", "cpu_freq_mhz"]
     f = open(args.out, "w", newline="")
     w = csv.writer(f)
@@ -389,6 +415,10 @@ def main():
                 bw, bh = float(b[2] - b[0]), float(b[3] - b[1])
             else:
                 score = cx = cy = bw = bh = ""
+            meas = estimate_distance(b[:4], cam, args.ball_diameter, args.diam_method) \
+                if (cam is not None and len(dets)) else None
+            rng_s = smoother.update(meas.range_m if meas else None) if smoother \
+                else (meas.range_m if meas else None)
             t_post = time.perf_counter_ns()
 
             if time.perf_counter() - t_tel >= args.telemetry_period:
@@ -402,11 +432,19 @@ def main():
                         score if score == "" else f"{score:.4f}",
                         cx if cx == "" else f"{cx:.1f}", cy if cy == "" else f"{cy:.1f}",
                         bw if bw == "" else f"{bw:.1f}", bh if bh == "" else f"{bh:.1f}",
+                        f"{meas.depth_m:.3f}" if meas else "", f"{meas.range_m:.3f}" if meas else "",
+                        f"{meas.azimuth_deg:.2f}" if meas else "",
+                        f"{rng_s:.3f}" if rng_s is not None else "",
+                        int(meas.truncated) if meas else "",
                         dropped, temp, freq])
 
             if args.show:
                 if len(dets):
                     cv2.rectangle(frame, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])), (0, 255, 0), 2)
+                    if meas:
+                        cv2.putText(frame, f"{rng_s or meas.range_m:.2f} m  {meas.azimuth_deg:+.0f} deg",
+                                    (int(b[0]), max(20, int(b[1]) - 8)),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
                 cv2.imshow("ball", frame)
                 if cv2.waitKey(1) == 27:
                     break
