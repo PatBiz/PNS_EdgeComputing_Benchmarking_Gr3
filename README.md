@@ -11,7 +11,7 @@ Utilise un flux enregistré puis rejoué identique sur chaque matériel. La cam�
 ## 3 – Variables
 
 Fixées : architecture du modèle, dataset, prétraitement, nombre de runs, boîtier.
-Variées : plateforme (parmi Pi 4/5, Pi 5 + Hailo, Jetson Orin), précision (FP32/FP16/INT8), résolution d'entrée (par ex. 320 / 640), mode d'alimentation, distance de la balle et température ambiante (17 / 40 °C).
+Variées : plateforme (parmi Pi 4/5, Jetson Orin), précision (FP32/FP16/INT8), résolution d'entrée (par ex. 320 / 640), mode d'alimentation, distance de la balle et température ambiante (17 / 40 °C).
 
 ## 4 – Metrics : prends les définitions du cours (slide 25) et précise toujours les deux timestamps de chaque latence. Pour toi :
 

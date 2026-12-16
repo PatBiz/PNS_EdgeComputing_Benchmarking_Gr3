@@ -1,0 +1,5 @@
+path: C:/Users/largu/Documents/S10/PNS_EdgeComputing_Benchmarking_Gr3/datasets/ball
+train: images/train
+val: images/val
+names:
+  0: ball

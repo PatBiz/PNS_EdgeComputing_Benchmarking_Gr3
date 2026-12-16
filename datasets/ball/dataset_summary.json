@@ -1,0 +1,16 @@
+{
+  "sources": [
+    "data_raw/mendeley"
+  ],
+  "images": {
+    "val": 30,
+    "train": 120
+  },
+  "sans_annotation": 0,
+  "exif_incoherent": 0,
+  "illisible": 0,
+  "boites": 150,
+  "seed": 0,
+  "val_fraction": 0.2,
+  "max_side": 1280
+}
