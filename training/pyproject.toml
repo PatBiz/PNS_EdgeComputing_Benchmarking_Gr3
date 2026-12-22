@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yolo26n_training"
+version = "0.1.0"
+description = "YOLO26n training script."
+requires-python = ">=3.13"
+dependencies = [
+    "ultralytics",
+    "torch>=2.6",
+    "opencv-python",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
