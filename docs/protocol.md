@@ -9,7 +9,7 @@ Déployer un modèle de détection de balle sur une caméra alimentée par batte
 
 Quelle plateforme edge est la plus adaptée parmi :
 - Raspberry Pi 4
-- Raspberry Pi 5 + Hailo
+- Raspberry Pi 5
 - Jetson Orin Nano 4 Go (carte reComputer J401, dissipateur + ventilateur, boîtier alu)
 
 Quelle configuration (format numérique, résolution d'entrée, mode d'alimentation) conserver sur la plateforme retenue ?
@@ -106,10 +106,10 @@ Produire des abaques qui disent, pour chaque plateforme et chaque configuration,
 | Plateforme             | Formats testés                | Pré-processing | Inférence              | Framework d'inférence                        | Post-processing |
 |------------------------|-------------------------------|----------------|------------------------|----------------------------------------------|-----------------|
 | Raspberry Pi 4         | FP32, INT8 (FP16 si supporté) | CPU            | CPU                    | ONNX Runtime avec `XNNPACKExecutionProvider` | CPU             |
-| Raspberry Pi 5 + Hailo | INT8                          | CPU            | NPU Hailo-8L (13 TOPS) | HailoRT (modèle compilé HEF)                 | CPU             |
+| Raspberry Pi 5         | FP32, INT8 (FP16 si supporté) | CPU            | CPU                    | ONNX Runtime avec `XNNPACKExecutionProvider` | CPU             |
 | Jetson Orin Nano 4 Go  | FP16, INT8 (FP32 en référence)| CPU            | GPU                    | TensorRT                                     | CPU             |
 
-Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de conversion (notamment la compilation Hailo). Si un export échoue, noter la configuration comme « non faisable » plutôt que la retirer en silence.
+Point à vérifier tôt : la compatibilité de YOLO26n avec chaque chaîne de conversion (export ONNX, éventuelle quantification INT8, moteurs TensorRT). Si un export échoue, noter la configuration comme « non faisable » plutôt que la retirer en silence.
 
 
 ## Variables
@@ -170,7 +170,7 @@ Pour chaque run :
 
 Le warmup rejoue **la même séquence que la mesure** (jamais au repos, jamais une autre entrée), en boucle, avec la politique « dernière image ». Il recouvre deux transitoires distincts, traités dans une seule boucle d'exécution :
 
-- **Warmup logiciel** (pour la latence) : les premières inférences sont lentes pour des raisons hors régime réel (allocation mémoire, chargement des poids, première compilation de noyaux, init du pipeline — notamment HailoRT, montée en fréquence du gouverneur). On **jette les N premières inférences** de toute analyse de latence. N ≈ 50 à 200 images (ou ~30 s), fixé par plateforme et documenté. Critère : la latence par image ne décroît plus.
+- **Warmup logiciel** (pour la latence) : les premières inférences sont lentes pour des raisons hors régime réel (allocation mémoire, chargement des poids, première compilation de noyaux, init du pipeline, montée en fréquence du gouverneur). On **jette les N premières inférences** de toute analyse de latence. N ≈ 50 à 200 images (ou ~30 s), fixé par plateforme et documenté. Critère : la latence par image ne décroît plus.
 - **Warmup thermique** (pour le FPS soutenu et le throttling) : la puce chauffe et le FPS converge vers son régime soutenu. À 40 °C ce régime peut être *throttlé* — c'est voulu, c'est l'objet de la phase 3.
 
 **Critère de stabilisation (identique sur toutes les plateformes et tous les runs)** — stabilisé quand, sur une fenêtre glissante de 60 s :
