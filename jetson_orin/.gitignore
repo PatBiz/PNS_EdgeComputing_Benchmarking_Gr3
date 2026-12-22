@@ -1,0 +1,7 @@
+*.egg-info/
+.venv/
+__pycache__/
+*.pyc
+
+# folder containing the benchmarking result
+out/
