@@ -56,3 +56,60 @@ Lis ensuite les abaques à l'envers : pars de tes exigences et liste les configu
 5. Tester : `python detect_ball.py --backend ultralytics --model models/ball_yolo26n.pt --source 0 --imgsz 320 --show`
 
 Les jeux de calibration INT8 et de test viennent de nos propres images (caméra de la plateforme), jamais du dataset public.
+
+## Dépendances pour TensorRT (Jetson)
+
+### Pour générer les fichiers `.engine` depuis ONNX
+
+1. TensorRT est installé via JetPack (commande: `apt install tensorrt`)
+2. Générer les engines avec le script fourni:
+   ```bash
+   cd ~/Documents/PNS_EdgeComputing_Benchmarking_Gr3
+   bash generate_tensorrt_engines.sh
+   ```
+   Les fichiers `.engine` seront générés dans `models/`
+
+### Pour exécuter les benchmarks TensorRT
+
+Deux dépendances Python manquantes sur Jetson JetPack doivent être installées :
+
+#### 1. Bindings Python de TensorRT
+
+```bash
+sudo apt install python3-libnvinfer
+```
+
+#### 2. PyTorch (gestion mémoire GPU et contextes CUDA)
+
+PyTorch fournit l'accélération GPU pour TensorRT. Il gère correctement les contextes CUDA et évite les erreurs de cleanup.
+
+**Pour JetPack 5.1.1 avec Python 3.8 (Jetson Orin Nano):**
+
+```bash
+# Télécharger la version NVIDIA pré-compilée
+cd ~/Downloads
+wget https://developer.download.nvidia.cn/compute/redist/jp/v512/pytorch/torch-2.1.0a0+41361538.nv23.06-cp38-cp38-linux_aarch64.whl
+
+# Installer PyTorch avec GPU support
+pip install ./torch-2.1.0a0+41361538.nv23.06-cp38-cp38-linux_aarch64.whl
+
+# Installer TorchVision compatible (sans dependencies additionnelles)
+pip install torchvision==0.16.0 --no-deps
+```
+
+#### 3. Vérifier l'installation
+
+```bash
+python3 -c "import torch; print('GPU available:', torch.cuda.is_available())"
+```
+
+Doit afficher: `GPU available: True`
+
+#### 4. Lancer les benchmarks TensorRT
+
+```bash
+./run_jetson_benchmark.sh
+# Choix [1-4]: 3 (TensorRT)
+```
+
+**Note**: PyTorch avec support GPU est fourni par NVIDIA pré-compilé pour chaque version de JetPack. Ne pas utiliser `pip install torch` standard, qui n'inclut pas le support GPU pour aarch64.

@@ -304,6 +304,60 @@ class OnnxBackend:
         return self.s.run(None, {self.inp: x})[0]
 
 
+class TensorRTBackend:
+    """TensorRT backend pour fichiers .engine (Jetson Orin)."""
+
+    layout = "nchw_float"
+
+    def __init__(self, model: str, device: Optional[str] = None) -> None:
+        import tensorrt as trt
+        import torch
+
+        self.logger = trt.Logger(trt.Logger.WARNING)
+        with open(model, "rb") as f:
+            engine_data = f.read()
+
+        self.runtime = trt.Runtime(self.logger)
+        self.engine = self.runtime.deserialize_cuda_engine(engine_data)
+        self.trt_context = self.engine.create_execution_context()
+
+        self.d_buffers = []
+        self.h_outputs = {}
+        self.bindings = []
+        self.d_tensors = []
+
+        for i in range(self.engine.num_bindings):
+            binding_name = self.engine.get_binding_name(i)
+            shape = self.trt_context.get_binding_shape(i)
+            dtype = self.engine.get_binding_dtype(i)
+            size = int(np.prod(shape))
+
+            d_tensor = torch.empty(size, dtype=torch.float32, device='cuda')
+            d_ptr = d_tensor.data_ptr()
+            self.d_buffers.append(d_ptr)
+            self.bindings.append(d_ptr)
+            self.d_tensors.append(d_tensor)
+
+            if not self.engine.binding_is_input(i):
+                h_buffer = np.zeros(shape, dtype=np.float32)
+                self.h_outputs[i] = (d_tensor, h_buffer, shape)
+
+    def infer(self, x: np.ndarray) -> np.ndarray:
+        import torch
+
+        x_gpu = torch.from_numpy(np.ascontiguousarray(x.astype(np.float32))).cuda()
+        torch.cuda.default_stream().synchronize()
+
+        self.trt_context.execute_v2(self.bindings)
+        torch.cuda.default_stream().synchronize()
+
+        output_idx = max(self.h_outputs.keys())
+        d_tensor, h_buf, shape = self.h_outputs[output_idx]
+        h_buf[:] = d_tensor.cpu().numpy().reshape(shape)
+
+        return h_buf
+
+
 class HailoBackend:
     """HailoRT >= 4.18 (API create_infer_model)."""
 
@@ -334,6 +388,9 @@ class HailoBackend:
 
 
 def make_backend(args: argparse.Namespace) -> Any:
+    # Détecter les fichiers .engine pour TensorRT
+    if args.model.endswith(".engine"):
+        return TensorRTBackend(args.model, device=args.device)
     if args.backend == "ultralytics":
         return UltralyticsBackend(args.model, half=args.half, device=args.device)
     if args.backend == "onnx":

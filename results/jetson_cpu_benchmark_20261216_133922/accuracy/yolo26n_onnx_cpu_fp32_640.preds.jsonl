@@ -1,0 +1,80 @@
+{"frame": 0, "phase": "warmup", "source_name": "d0.50m_000.jpg", "confirmed": 0, "boxes": []}
+{"frame": 1, "phase": "warmup", "source_name": "d0.50m_001.jpg", "confirmed": 0, "boxes": []}
+{"frame": 2, "phase": "warmup", "source_name": "d0.50m_002.jpg", "confirmed": 0, "boxes": []}
+{"frame": 3, "phase": "warmup", "source_name": "d0.50m_003.jpg", "confirmed": 1, "boxes": [[494.84, 428.38, 610.53, 552.17, 0.2941, 0]]}
+{"frame": 4, "phase": "warmup", "source_name": "d0.50m_004.jpg", "confirmed": 0, "boxes": []}
+{"frame": 5, "phase": "warmup", "source_name": "d0.50m_005.jpg", "confirmed": 1, "boxes": [[478.12, 280.11, 594.93, 403.7, 0.37164, 0]]}
+{"frame": 6, "phase": "warmup", "source_name": "d0.50m_006.jpg", "confirmed": 0, "boxes": []}
+{"frame": 7, "phase": "warmup", "source_name": "d0.50m_007.jpg", "confirmed": 1, "boxes": [[221.49, 501.06, 334.34, 632.03, 0.39848, 0]]}
+{"frame": 8, "phase": "warmup", "source_name": "d0.50m_008.jpg", "confirmed": 1, "boxes": [[132.07, 264.34, 248.85, 389.04, 0.5253, 0]]}
+{"frame": 9, "phase": "warmup", "source_name": "d0.50m_009.jpg", "confirmed": 0, "boxes": []}
+{"frame": 0, "phase": "measure", "source_name": "d0.50m_010.jpg", "confirmed": 0, "boxes": []}
+{"frame": 1, "phase": "measure", "source_name": "d0.50m_011.jpg", "confirmed": 1, "boxes": [[986.53, 385.04, 1105.0, 511.34, 0.56222, 0]]}
+{"frame": 2, "phase": "measure", "source_name": "d0.50m_012.jpg", "confirmed": 0, "boxes": []}
+{"frame": 3, "phase": "measure", "source_name": "d0.50m_013.jpg", "confirmed": 0, "boxes": []}
+{"frame": 4, "phase": "measure", "source_name": "d0.50m_014.jpg", "confirmed": 0, "boxes": []}
+{"frame": 5, "phase": "measure", "source_name": "d0.50m_015.jpg", "confirmed": 0, "boxes": []}
+{"frame": 6, "phase": "measure", "source_name": "d0.50m_016.jpg", "confirmed": 0, "boxes": []}
+{"frame": 7, "phase": "measure", "source_name": "d0.50m_017.jpg", "confirmed": 0, "boxes": []}
+{"frame": 8, "phase": "measure", "source_name": "d0.50m_018.jpg", "confirmed": 1, "boxes": [[533.41, 539.97, 647.74, 666.56, 0.35853, 0]]}
+{"frame": 9, "phase": "measure", "source_name": "d0.50m_019.jpg", "confirmed": 1, "boxes": [[893.65, 382.17, 1010.85, 509.04, 0.41021, 0]]}
+{"frame": 10, "phase": "measure", "source_name": "d1.00m_000.jpg", "confirmed": 0, "boxes": []}
+{"frame": 11, "phase": "measure", "source_name": "d1.00m_001.jpg", "confirmed": 0, "boxes": []}
+{"frame": 12, "phase": "measure", "source_name": "d1.00m_002.jpg", "confirmed": 0, "boxes": []}
+{"frame": 13, "phase": "measure", "source_name": "d1.00m_003.jpg", "confirmed": 0, "boxes": []}
+{"frame": 14, "phase": "measure", "source_name": "d1.00m_004.jpg", "confirmed": 0, "boxes": []}
+{"frame": 15, "phase": "measure", "source_name": "d1.00m_005.jpg", "confirmed": 0, "boxes": []}
+{"frame": 16, "phase": "measure", "source_name": "d1.00m_006.jpg", "confirmed": 0, "boxes": []}
+{"frame": 17, "phase": "measure", "source_name": "d1.00m_007.jpg", "confirmed": 0, "boxes": []}
+{"frame": 18, "phase": "measure", "source_name": "d1.00m_008.jpg", "confirmed": 0, "boxes": []}
+{"frame": 19, "phase": "measure", "source_name": "d1.00m_009.jpg", "confirmed": 0, "boxes": []}
+{"frame": 20, "phase": "measure", "source_name": "d1.00m_010.jpg", "confirmed": 0, "boxes": []}
+{"frame": 21, "phase": "measure", "source_name": "d1.00m_011.jpg", "confirmed": 0, "boxes": []}
+{"frame": 22, "phase": "measure", "source_name": "d1.00m_012.jpg", "confirmed": 0, "boxes": []}
+{"frame": 23, "phase": "measure", "source_name": "d1.00m_013.jpg", "confirmed": 0, "boxes": []}
+{"frame": 24, "phase": "measure", "source_name": "d1.00m_014.jpg", "confirmed": 0, "boxes": []}
+{"frame": 25, "phase": "measure", "source_name": "d1.00m_015.jpg", "confirmed": 0, "boxes": []}
+{"frame": 26, "phase": "measure", "source_name": "d1.00m_016.jpg", "confirmed": 1, "boxes": [[117.11, 252.31, 177.44, 315.02, 0.29202, 0]]}
+{"frame": 27, "phase": "measure", "source_name": "d1.00m_017.jpg", "confirmed": 0, "boxes": []}
+{"frame": 28, "phase": "measure", "source_name": "d1.00m_018.jpg", "confirmed": 0, "boxes": []}
+{"frame": 29, "phase": "measure", "source_name": "d1.00m_019.jpg", "confirmed": 0, "boxes": []}
+{"frame": 30, "phase": "measure", "source_name": "d1.50m_000.jpg", "confirmed": 0, "boxes": []}
+{"frame": 31, "phase": "measure", "source_name": "d1.50m_001.jpg", "confirmed": 0, "boxes": []}
+{"frame": 32, "phase": "measure", "source_name": "d1.50m_002.jpg", "confirmed": 0, "boxes": []}
+{"frame": 33, "phase": "measure", "source_name": "d1.50m_003.jpg", "confirmed": 0, "boxes": []}
+{"frame": 34, "phase": "measure", "source_name": "d1.50m_004.jpg", "confirmed": 0, "boxes": []}
+{"frame": 35, "phase": "measure", "source_name": "d1.50m_005.jpg", "confirmed": 0, "boxes": []}
+{"frame": 36, "phase": "measure", "source_name": "d1.50m_006.jpg", "confirmed": 0, "boxes": []}
+{"frame": 37, "phase": "measure", "source_name": "d1.50m_007.jpg", "confirmed": 0, "boxes": []}
+{"frame": 38, "phase": "measure", "source_name": "d1.50m_008.jpg", "confirmed": 1, "boxes": [[644.23, 260.96, 685.67, 303.32, 0.26766, 0]]}
+{"frame": 39, "phase": "measure", "source_name": "d1.50m_009.jpg", "confirmed": 0, "boxes": []}
+{"frame": 40, "phase": "measure", "source_name": "d1.50m_010.jpg", "confirmed": 0, "boxes": []}
+{"frame": 41, "phase": "measure", "source_name": "d1.50m_011.jpg", "confirmed": 0, "boxes": []}
+{"frame": 42, "phase": "measure", "source_name": "d1.50m_012.jpg", "confirmed": 0, "boxes": []}
+{"frame": 43, "phase": "measure", "source_name": "d1.50m_013.jpg", "confirmed": 1, "boxes": [[615.5, 362.08, 656.62, 406.72, 0.3658, 0]]}
+{"frame": 44, "phase": "measure", "source_name": "d1.50m_014.jpg", "confirmed": 0, "boxes": []}
+{"frame": 45, "phase": "measure", "source_name": "d1.50m_015.jpg", "confirmed": 0, "boxes": []}
+{"frame": 46, "phase": "measure", "source_name": "d1.50m_016.jpg", "confirmed": 0, "boxes": []}
+{"frame": 47, "phase": "measure", "source_name": "d1.50m_017.jpg", "confirmed": 0, "boxes": []}
+{"frame": 48, "phase": "measure", "source_name": "d1.50m_018.jpg", "confirmed": 0, "boxes": []}
+{"frame": 49, "phase": "measure", "source_name": "d1.50m_019.jpg", "confirmed": 0, "boxes": []}
+{"frame": 50, "phase": "measure", "source_name": "d2.00m_000.jpg", "confirmed": 1, "boxes": [[884.69, 292.31, 913.93, 323.81, 0.30482, 0]]}
+{"frame": 51, "phase": "measure", "source_name": "d2.00m_001.jpg", "confirmed": 0, "boxes": []}
+{"frame": 52, "phase": "measure", "source_name": "d2.00m_002.jpg", "confirmed": 1, "boxes": [[716.96, 333.72, 747.98, 364.95, 0.47851, 0]]}
+{"frame": 53, "phase": "measure", "source_name": "d2.00m_003.jpg", "confirmed": 1, "boxes": [[519.08, 596.24, 550.09, 625.89, 0.47375, 0]]}
+{"frame": 54, "phase": "measure", "source_name": "d2.00m_004.jpg", "confirmed": 0, "boxes": []}
+{"frame": 55, "phase": "measure", "source_name": "d2.00m_005.jpg", "confirmed": 1, "boxes": [[554.44, 256.85, 585.3, 287.07, 0.58751, 0]]}
+{"frame": 56, "phase": "measure", "source_name": "d2.00m_006.jpg", "confirmed": 0, "boxes": []}
+{"frame": 57, "phase": "measure", "source_name": "d2.00m_007.jpg", "confirmed": 0, "boxes": []}
+{"frame": 58, "phase": "measure", "source_name": "d2.00m_008.jpg", "confirmed": 0, "boxes": []}
+{"frame": 59, "phase": "measure", "source_name": "d2.00m_009.jpg", "confirmed": 1, "boxes": [[747.56, 338.75, 778.43, 369.56, 0.27497, 0]]}
+{"frame": 60, "phase": "measure", "source_name": "d2.00m_010.jpg", "confirmed": 1, "boxes": [[744.31, 365.66, 774.76, 396.46, 0.65717, 0]]}
+{"frame": 61, "phase": "measure", "source_name": "d2.00m_011.jpg", "confirmed": 0, "boxes": []}
+{"frame": 62, "phase": "measure", "source_name": "d2.00m_012.jpg", "confirmed": 1, "boxes": [[469.54, 275.62, 501.11, 305.49, 0.57358, 0]]}
+{"frame": 63, "phase": "measure", "source_name": "d2.00m_013.jpg", "confirmed": 1, "boxes": [[185.11, 357.23, 215.44, 388.03, 0.3517, 0]]}
+{"frame": 64, "phase": "measure", "source_name": "d2.00m_014.jpg", "confirmed": 0, "boxes": []}
+{"frame": 65, "phase": "measure", "source_name": "d2.00m_015.jpg", "confirmed": 0, "boxes": []}
+{"frame": 66, "phase": "measure", "source_name": "d2.00m_016.jpg", "confirmed": 0, "boxes": []}
+{"frame": 67, "phase": "measure", "source_name": "d2.00m_017.jpg", "confirmed": 0, "boxes": []}
+{"frame": 68, "phase": "measure", "source_name": "d2.00m_018.jpg", "confirmed": 1, "boxes": [[744.23, 483.16, 774.77, 512.91, 0.32657, 0]]}
+{"frame": 69, "phase": "measure", "source_name": "d2.00m_019.jpg", "confirmed": 1, "boxes": [[939.88, 267.18, 970.41, 298.3, 0.50642, 0]]}

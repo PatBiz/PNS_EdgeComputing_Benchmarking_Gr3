@@ -1,0 +1,124 @@
+{
+  "args": {
+    "backend": "onnx",
+    "model": "models/ball_yolo26n_320_fp32.onnx",
+    "source": "datasets/test_dist/images",
+    "imgsz": 320,
+    "preproc": "rgb",
+    "hp_ksize": 3,
+    "camera": null,
+    "hfov": null,
+    "no_distance": false,
+    "ball_diameter": 0.067,
+    "diam_method": "mean",
+    "smooth": 5,
+    "no_replicate_3ch": false,
+    "confirm_n": 1,
+    "alert_mode": "none",
+    "alert_host": "127.0.0.1",
+    "alert_port": 5005,
+    "alert_topic": "edge/ball/alert",
+    "conf": 0.25,
+    "iou": 0.5,
+    "classes": null,
+    "half": false,
+    "device": null,
+    "threads": 4,
+    "providers": "CPUExecutionProvider",
+    "warmup_min_iters": 10,
+    "warmup_max_s": 90.0,
+    "warmup_require_60s_stable": false,
+    "duration": 120.0,
+    "loop": false,
+    "realtime": false,
+    "pipelined": false,
+    "queue_size": 2,
+    "deadline_ms": 500.0,
+    "width": null,
+    "height": null,
+    "telemetry_period": 0.5,
+    "out": "/home/admin/Documents/PNS_EdgeComputing_Benchmarking_Gr3/results/jetson_cpu_benchmark_20261216_133922/accuracy/yolo26n_onnx_cpu_fp32_320.csv",
+    "save_preds": "/home/admin/Documents/PNS_EdgeComputing_Benchmarking_Gr3/results/jetson_cpu_benchmark_20261216_133922/accuracy/yolo26n_onnx_cpu_fp32_320.preds.jsonl",
+    "log_power": false,
+    "power_period": 0.05,
+    "p_idle": 0.0,
+    "no_ram_preload": false,
+    "show": false
+  },
+  "execution_mode": "sequential",
+  "preprocessing": {
+    "mode": "rgb",
+    "steps": [
+      "letterbox",
+      "bgr_to_rgb",
+      "normalize_0_1"
+    ],
+    "hp_kernel": null,
+    "hp_ksize": null,
+    "interpolation": "INTER_LINEAR",
+    "pad_value": 114,
+    "layout": "nchw_float",
+    "opencv_version": "4.2.0",
+    "threads": 4
+  },
+  "distance": {
+    "camera": {
+      "width": 1280,
+      "height": 720,
+      "fx": 1059.2334494773518,
+      "fy": 1059.2334494773518,
+      "cx": 640.0,
+      "cy": 360.0
+    },
+    "source": "pi_camera_v2 (d\u00e9faut)",
+    "ball_diameter_m": 0.067,
+    "diam_method": "mean",
+    "smooth_window": 5
+  },
+  "confirmation_rule": {
+    "confirm_n_frames": 1,
+    "alert_mode": "none"
+  },
+  "timing": {
+    "load_compile_ms": 318.968,
+    "warmup_iters": 10,
+    "warmup_done": true,
+    "warmup_ms": 366.768
+  },
+  "clock": {
+    "t0_perf_counter_ns": 6558388264736,
+    "t0_unix_ns": 1797424830930855136,
+    "sync_perf_counter_ns": 6558757445792,
+    "sync_unix_ns": 1797424831300034304,
+    "measure_start_perf_ns": 6558757448384,
+    "run_end_perf_ns": 6561232660672
+  },
+  "platform": {
+    "target": "jetson_orin",
+    "device_tree_model": "NVIDIA Orin Nano Developer Kit",
+    "machine": "aarch64",
+    "os": "Linux-5.10.104-tegra-aarch64-with-glibc2.29",
+    "python": "3.8.10",
+    "node": "admin",
+    "cpu_count": 6,
+    "cpu_governor": "schedutil",
+    "has_hailo": false,
+    "has_vcgencmd": false,
+    "nvpmodel": "NV Power Mode: 10W | 0 | NVPM ERROR: Error opening /sys/kernel/nvpmodel_emc_cap/emc_iso_cap: 13 | NVPM ERROR: failed to read PARAM EMC: ARG MAX_FREQ: PATH /sys/kernel/nvpmodel_emc_cap/emc_iso_cap",
+    "tegra_release": "# R35 (release), REVISION: 3.1, GCID: 32827747, BOARD: t186ref, EABI: aarch64, DATE: Sun Mar 19 15:19:21 UTC 2023"
+  },
+  "power": {
+    "available": false
+  },
+  "summary": {
+    "warmup_frames": 10,
+    "measure_frames": 70,
+    "dropped": 0,
+    "dropped_pct": 0.0,
+    "useful_frames_within_deadline": 70,
+    "deadline_ms": 500.0,
+    "elapsed_measure_s": 2.4752,
+    "fps": 28.28,
+    "max_rss_mb": 366.719
+  }
+}

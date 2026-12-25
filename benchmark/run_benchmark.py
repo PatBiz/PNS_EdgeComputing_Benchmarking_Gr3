@@ -140,10 +140,9 @@ def main() -> None:
                 "--model", item["model"],
                 "--source", test_imgs,
                 "--imgsz", str(item["imgsz"]),
-                "--warmup", "10",
+                "--warmup-min-iters", "10",
                 "--out", csv_p,
                 "--save-preds", preds_p,
-                "--check-ops",
             ]
             if item.get("half"):
                 cmd.append("--half")
@@ -209,7 +208,7 @@ def main() -> None:
             "--model", item["model"],
             "--source", job["source"],
             "--imgsz", str(item["imgsz"]),
-            "--warmup", str(args.warmup),
+            "--warmup-min-iters", str(args.warmup),
             "--duration", str(args.duration),
             "--loop",
             "--realtime",
@@ -225,8 +224,6 @@ def main() -> None:
             cmd.extend(["--classes"] + [str(c) for c in item["classes"]])
         if item.get("providers"):
             cmd.extend(["--providers", item["providers"]])
-        if idx == 1 or job["rep"] == 1:
-            cmd.append("--check-ops")
 
         if args.dry_run:
             print(f"[DRY-RUN {idx}/{len(jobs)}] {' '.join(cmd)}")
