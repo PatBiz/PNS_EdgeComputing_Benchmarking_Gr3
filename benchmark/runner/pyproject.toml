@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "benchmark_runner"
+version = "0.1.0"
+description = "Runner de benchmark cible : socle commun et sous-modules par plateforme."
+requires-python = ">=3.13"
+dependencies = []
+
+[project.optional-dependencies]
+onnx = ["onnxruntime>=1.20.0"]
+ultralytics = ["ultralytics", "torch>=2.6"]
+tensorrt = ["tensorrt", "ultralytics", "torch>=2.6"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

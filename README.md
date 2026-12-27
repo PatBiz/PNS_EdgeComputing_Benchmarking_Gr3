@@ -11,9 +11,12 @@ est décrit dans [`docs/protocol.md`](docs/protocol.md).
 
 | Plateforme                              | Format(s) visé(s)              | Inférence | Runtime                                   |
 |-----------------------------------------|--------------------------------|-----------|-------------------------------------------|
-| Raspberry Pi 4                          | FP32, INT8 (FP16 si supporté)  | CPU       | ONNX Runtime (`XNNPACKExecutionProvider`) |
-| Raspberry Pi 5                          | FP32, INT8 (FP16 si supporté)  | CPU       | ONNX Runtime (`XNNPACKExecutionProvider`) |
+| Raspberry Pi 4                          | FP32, INT8 (FP16 si supporté)  | CPU       | ONNX Runtime (`CPUExecutionProvider` / `XNNPACKExecutionProvider`) |
+| Raspberry Pi 5                          | FP32, INT8 (FP16 si supporté)  | CPU       | ONNX Runtime (`CPUExecutionProvider` / `XNNPACKExecutionProvider`) |
 | Jetson Orin Nano 4 Go (reComputer J401) | FP16, INT8 (FP32 en référence) | GPU       | TensorRT                                  |
+
+Les Raspberry Pi sont **CPU uniquement** (pas de NPU, pas de Hailo). Le backend
+Hailo est hors périmètre.
 
 ## Exigences principales
 
@@ -29,30 +32,54 @@ Les configurations qui passent ces éliminatoires sont classées par énergie pa
 quantification et complexité de mise en œuvre. Voir
 [`docs/protocol.md`](docs/protocol.md) pour les détails.
 
-## Structure du dépôt
+## Architecture du benchmark
 
-| Chemin                               | Rôle                                                                                                                    |
-|--------------------------------------|-------------------------------------------------------------------------------------------------------------------------|
-| [`dataset/`](dataset/)               | Jeu de données YOLO (150 images, 1 classe `ball`), prêt pour Ultralytics. Voir [`dataset/README.md`](dataset/README.md) |
-| [`training/`](training/)             | Fine-tuning de YOLO26n sur le dataset. Voir [`training/README.md`](training/README.md)                                  |
-| [`raspberry_pi_4/`](raspberry_pi_4/) | Code et résultats de benchmark pour la Raspberry Pi 4                                                                   |
-| [`raspberry_pi_5/`](raspberry_pi_5/) | Code et résultats de benchmark pour la Raspberry Pi 5                                                                   |
-| [`jetson_orin/`](jetson_orin/)       | Code et résultats de benchmark pour la Jetson Orin Nano                                                                 |
-| [`docs/`](docs/)                     | Protocole, rapport final (Typst) et documentation. Voir [`docs/README.md`](docs/README.md)                              |
+Tout le benchmark est regroupé sous [`benchmark/`](benchmark/README.md), avec
+quatre couches aux responsabilités séparées :
 
-Chaque dossier de plateforme contient :
+```text
+.
+├── benchmark/
+│   ├── campaigns/             # un TOML par plateforme (cible + variantes + run)
+│   │   ├── raspberry_pi_4/config.toml
+│   │   ├── raspberry_pi_5/config.toml
+│   │   └── jetson_orin/config.toml
+│   ├── orchestrator/          # orchestrateur hôte (plan, SSH, collecte, analyse)
+│   ├── runner/                # runners cible (socle commun + sous-modules plateforme)
+│   │   └── models/ball_yolo26n/
+│   ├── to_benchmark/          # programme benchmarké (mesures t1 → t4)
+│   ├── result/                # résultats hôte : <cible>/<campagne>/
+│   ├── run.sh                 # point d'entrée unique (validation + venvs)
+│   └── README.md
+├── dataset/                   # jeu YOLO (150 images, 1 classe `ball`)
+├── training/                  # fine-tuning de YOLO26n
+└── docs/                      # protocole et rapport final
+```
 
-- `benchmark.sh` : point d'entrée qui crée/réutilise un environnement Python local
-  puis lance le benchmark
-- `benchmarking/` : dépendances (`pyproject.toml`) et code du benchmark
-  (`src/main.py`, avec `setup()`, `warmup()`, `benchmark()`)
-- `yolo26n/` : modèle affiné, exports ONNX FP32 320/640 et métriques
-- `results/` : résultats bruts des campagnes de benchmark
+1. **Campagnes** `benchmark/campaigns/<plateforme>/config.toml` : la cible
+   (`[target]`), les paramètres d'exécution (`[run]`, `[platform]`), les valeurs
+   par défaut du programme (`[program.defaults.*]`) et les variantes de modèle
+   (`[[variants]]`).
+2. **Orchestrateur hôte** [`benchmark/orchestrator/`](benchmark/orchestrator/README.md)
+   (bibliothèque standard uniquement) : plan de campagne déterministe, transport
+   SSH/rsync (ou local), reprise sans rejouer les runs terminés, validation et
+   agrégation des résultats dans `benchmark/result/<cible>/<campagne>/`.
+3. **Runner cible** [`benchmark/runner/`](benchmark/runner/README.md) : paquet
+   unique `benchmark_runner` avec un socle `common` et des sous-modules
+   `raspberry_pi_4`, `raspberry_pi_5`, `jetson_orin` (préflight, gouverneur ou
+   `nvpmodel`, warmup, télémétrie, puissance). Il lance le processus benchmarké
+   dans le venv séparé de `to_benchmark` et n'importe jamais ce dernier.
+4. **Programme benchmarké** [`benchmark/to_benchmark/`](benchmark/to_benchmark/README.md) :
+   prétraitement, détection et post-processing incluant la distance horizontale,
+   la confirmation et l'alerte, avec mesures `t1 → t4` internes au processus. Le
+   benchmark rejoue uniquement le jeu de validation `dataset/images/val/`
+   préchargé en RAM, sans caméra réelle.
 
-> [!NOTE]
-> L'implémentation de `setup()`, `warmup()` et `benchmark()` dans les dossiers de
-> plateforme est encore à compléter (`TODO`). Les exports quantifiés INT8 et les
-> moteurs TensorRT ne sont pas encore présents.
+`benchmark/run.sh` est l'unique gestionnaire des environnements : il crée ou
+répare `benchmark/orchestrator/.venv`, `benchmark/runner/.venv` et
+`benchmark/to_benchmark/.venv` selon des empreintes SHA-256 (pyproject, version
+Python, extras requis par la campagne). Les extras (`onnx`, `ultralytics`,
+`tensorrt`, `mqtt`) ne sont installés que si la campagne les exige.
 
 ## Démarrage rapide
 
@@ -75,25 +102,40 @@ et peut être lent.
 > [!IMPORTANT]
 > Les jeux de calibration INT8 et de test proviennent de nos propres images (caméra
 > de la plateforme), jamais du dataset public. Ils ne doivent pas recouper le jeu
-> d'entraînement. Le modèle est entraîné sur des images prétraitées avec le même
-> filtre que celui utilisé au déploiement (voir le protocole).
+> d'entraînement. Les poids actuels sont entraînés sur des images **RGB brutes** ;
+> le prétraitement par défaut des campagnes est donc RGB brut (`grayscale: false`,
+> `filter: "none"`, `color_order: "rgb"`). Une variante filtrée (Laplacien) exige
+> des poids entraînés sur ces images filtrées (voir le protocole).
 
-### 2. Lancer le benchmark sur une plateforme
+### 2. Lancer une campagne de benchmark
 
-Sur la plateforme cible (voir le README de chaque dossier pour les prérequis
-spécifiques : gouverneur CPU, mode d'alimentation Jetson, etc.) :
+Sur le PC hôte, adapter l'hôte SSH dans le TOML de la plateforme
+(`benchmark/campaigns/<plateforme>/config.toml`) puis utiliser le point d'entrée
+unique :
 
 ```sh
-./raspberry_pi_4/benchmark.sh
-./raspberry_pi_5/benchmark.sh
-# ou
-./jetson_orin/benchmark.sh
+# Voir le plan sans exécuter ni préparer les venvs cible
+./benchmark/run.sh --campaign benchmark/campaigns/raspberry_pi_5/config.toml --dry-run
+
+# Exécuter la campagne (une plateforme à la fois)
+./benchmark/run.sh --campaign benchmark/campaigns/raspberry_pi_5/config.toml
+
+# Même campagne en local (développement / validation de bout en bout)
+./benchmark/run.sh --campaign benchmark/campaigns/raspberry_pi_5/config.toml --local
 ```
 
-Le benchmark suit le protocole : préchauffage jusqu'à stabilisation, puis mesure
-de la latence par phase, du débit, de la qualité et de l'énergie sur une séquence
-rejouée à l'identique. Les résultats bruts sont archivés dans le dossier
-`results/` de la plateforme.
+Les résultats bruts et la synthèse (`campaign_summary.json`) sont écrits dans
+`benchmark/result/<cible>/<campagne>/`. Voir le
+[README du benchmark](benchmark/README.md) et celui de
+[l'orchestrateur](benchmark/orchestrator/README.md) pour le détail des options
+(`--local`, `--replan`, `--force`, `analyze`, `energy`).
+
+Sur la cible, le runner peut aussi être appelé directement avec un `job.json` :
+
+```sh
+./benchmark/runner/.venv/bin/python -m benchmark_runner.raspberry_pi_5 \
+  --job /chemin/job.json --out-dir /chemin/sortie
+```
 
 ## Documentation
 
@@ -102,7 +144,10 @@ rejouée à l'identique. Les résultats bruts sont archivés dans le dossier
 - [`docs/final-report/main.typ`](docs/final-report/main.typ) : rapport final (en cours de rédaction)
 - [`dataset/README.md`](dataset/README.md) : source, contenu et production du dataset
 - [`training/README.md`](training/README.md) : entraînement du modèle
-- README de chaque plateforme — prérequis et spécificités locales
+- [`benchmark/README.md`](benchmark/README.md) : vue d'ensemble et cycle d'une campagne
+- [`benchmark/orchestrator/README.md`](benchmark/orchestrator/README.md) : orchestrateur hôte
+- [`benchmark/runner/README.md`](benchmark/runner/README.md) : runners cible et spécificités plateformes
+- [`benchmark/to_benchmark/README.md`](benchmark/to_benchmark/README.md) : programme benchmarké
 
 ## Contributeurs
 
