@@ -53,12 +53,22 @@ class CameraConfig:
     width_px: int = 640
     height_px: int = 480
     hfov_deg: float = 66.0
+    # Intrinsèques optionnelles (px à la résolution width_px x height_px).
+    fx: float | None = None
+    fy: float | None = None
+    cx: float | None = None
+    cy: float | None = None
+    calibration_path: str | None = None
 
 
 @dataclass
 class DistanceConfig:
     ball_diameter_m: float = 0.067
     camera: CameraConfig = field(default_factory=CameraConfig)
+    diameter_method: str = "mean"  # "mean" | "max" | "min"
+    border_px: float = 2.0
+    smooth_window: int = 1
+    smooth_max_gap: int = 3
 
 
 @dataclass
@@ -130,9 +140,23 @@ class ProgramConfig:
             raise ValueError("postprocess.confirm_n doit être >= 1")
         if self.distance.ball_diameter_m <= 0:
             raise ValueError("distance.ball_diameter_m doit être > 0")
+        if self.distance.diameter_method not in {"mean", "max", "min"}:
+            raise ValueError(
+                "distance.diameter_method doit être 'mean', 'max' ou 'min'"
+            )
+        if self.distance.border_px < 0:
+            raise ValueError("distance.border_px doit être >= 0")
+        if self.distance.smooth_window < 1:
+            raise ValueError("distance.smooth_window doit être >= 1")
+        if self.distance.smooth_max_gap < 0:
+            raise ValueError("distance.smooth_max_gap doit être >= 0")
         cam = self.distance.camera
         if cam.width_px <= 0 or cam.height_px <= 0 or cam.hfov_deg <= 0:
             raise ValueError("Paramètres caméra invalides")
+        for name in ("fx", "fy"):
+            value = getattr(cam, name)
+            if value is not None and value <= 0:
+                raise ValueError(f"distance.camera.{name} doit être > 0")
         if self.alert.mode not in {"none", "udp", "mqtt"}:
             raise ValueError("alert.mode doit être 'none', 'udp' ou 'mqtt'")
 

@@ -11,7 +11,7 @@ from .alerting import AlertSender
 from .backends import Backend, make_backend
 from .config import ProgramConfig
 from .decode import decode, unletterbox
-from .distance import estimate_horizontal_distance
+from .distance import DistanceSmoother, estimate_horizontal_distance_from_box
 from .preprocess import preprocess
 
 
@@ -44,6 +44,7 @@ class FrameResult:
     bh: float | None
     horizontal_distance_m: float | None
     dets: np.ndarray
+    raw_horizontal_distance_m: float | None = None
 
     @property
     def pre_ms(self) -> float:
@@ -91,6 +92,13 @@ class Pipeline:
         self.backend = backend or make_backend(cfg.model, self.repo_root)
         self.alerter = AlertSender(cfg.alert)
         self._streak = 0
+        self._smoother = (
+            DistanceSmoother(
+                cfg.distance.smooth_window, cfg.distance.smooth_max_gap
+            )
+            if cfg.distance.smooth_window > 1
+            else None
+        )
         if getattr(self.backend, "layout", None) == "nchw_float16":
             self.cfg.preprocess.layout = "nchw_float16"
 
@@ -130,6 +138,7 @@ class Pipeline:
 
         has_ball = len(dets) > 0
         score = cx = cy = bw = bh = None
+        raw_distance_m = None
         distance_m = None
         if has_ball:
             b = dets[dets[:, 4].argmax()]
@@ -139,11 +148,27 @@ class Pipeline:
             bw = float(b[2] - b[0])
             bh = float(b[3] - b[1])
             if bw > 0 and bh > 0:
-                distance_m = estimate_horizontal_distance(
-                    cx, cy, bw, bh, cfg.distance
+                img_h, img_w = prepared.original_shape[:2]
+                raw_distance_m = estimate_horizontal_distance_from_box(
+                    float(b[0]),
+                    float(b[1]),
+                    float(b[2]),
+                    float(b[3]),
+                    cfg.distance,
+                    image_width_px=int(img_w),
+                    image_height_px=int(img_h),
                 )
+                distance_m = (
+                    self._smoother.update(raw_distance_m)
+                    if self._smoother is not None
+                    else raw_distance_m
+                )
+            elif self._smoother is not None:
+                self._smoother.update(None)
             self._streak += 1
         else:
+            if self._smoother is not None:
+                self._smoother.update(None)
             self._streak = 0
         t_dist_end_ns = time.perf_counter_ns()
 
@@ -176,6 +201,7 @@ class Pipeline:
             bh=bh,
             horizontal_distance_m=distance_m,
             dets=dets,
+            raw_horizontal_distance_m=raw_distance_m,
         )
 
     def process_frame(self, frame_bgr: np.ndarray, t1_ns: int) -> FrameResult:
