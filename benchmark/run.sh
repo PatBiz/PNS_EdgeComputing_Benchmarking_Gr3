@@ -305,7 +305,7 @@ install_target_venv() {
     echo "[venv] préparation : $venv (Python $PY_VER, extras=${extras:-aucun})" >&2
     rm -rf "$venv"
     "$PYTHON_BIN" -m venv --system-site-packages "$venv"
-    "$venv/bin/python" -m pip install --disable-pip-version-check -q --upgrade "pip<25.1" "setuptools<75.4" wheel
+    "$venv/bin/python" -m pip install --disable-pip-version-check -q --upgrade "pip<24.1" "setuptools<75.4" wheel
     local spec="$component"
     if [[ -n "$extras" ]]; then
         spec="${component}[${extras}]"

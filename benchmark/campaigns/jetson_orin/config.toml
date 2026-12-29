@@ -89,3 +89,61 @@ precision = "fp32"
 device = "cpu"
 imgsz = 640
 threads = 4
+
+# Modèles ONNX GPU pour test sur Jetson.
+[[variants]]
+id = "yolo26n_onnx_gpu_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_fp32.onnx"
+backend = "onnx"
+precision = "fp32"
+device = "cuda:0"
+imgsz = 320
+threads = 4
+providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+[[variants]]
+id = "yolo26n_onnx_gpu_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_fp32.onnx"
+backend = "onnx"
+precision = "fp32"
+device = "cuda:0"
+imgsz = 640
+threads = 4
+providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+# Modèles TensorRT pour test sur Jetson.
+[[variants]]
+id = "yolo26n_tensorrt_fp32_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_fp32.engine"
+backend = "tensorrt"
+precision = "fp32"
+device = "cuda:0"
+imgsz = 320
+threads = 4
+
+[[variants]]
+id = "yolo26n_tensorrt_fp32_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_fp32.engine"
+backend = "tensorrt"
+precision = "fp32"
+device = "cuda:0"
+imgsz = 640
+threads = 4
+
+[[variants]]
+id = "yolo26n_tensorrt_fp16_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_fp16.engine"
+backend = "tensorrt"
+precision = "fp16"
+device = "cuda:0"
+imgsz = 320
+threads = 4
+
+[[variants]]
+id = "yolo26n_tensorrt_fp16_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_fp16.engine"
+backend = "tensorrt"
+precision = "fp16"
+device = "cuda:0"
+imgsz = 640
+threads = 4
