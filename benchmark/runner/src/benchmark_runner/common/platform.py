@@ -52,6 +52,11 @@ class PlatformAdapter:
             return self.accepted_targets
         return (self.target_name,)
 
+    def _prepare_model_artifact(
+        self, job, repo_root: Path, details: dict[str, Any]
+    ) -> None:
+        """Surchargé si un artefact modèle doit être généré avant le préflight."""
+
     def _validate_backend(self, job, repo_root: Path) -> dict[str, Any]:
         model_cfg = job.program.model
         backend = model_cfg.backend
@@ -63,11 +68,10 @@ class PlatformAdapter:
                 f"(supportés : {', '.join(self.supported_backends)})"
             )
         model_path = model_cfg.resolved_path(repo_root)
-        if not model_path.exists():
-            raise NotFeasibleError(f"Modèle introuvable : {model_path}")
-
         details: dict[str, Any] = {"model_path": str(model_path)}
         if backend == "onnx":
+            if not model_path.exists():
+                raise NotFeasibleError(f"Modèle introuvable : {model_path}")
             try:
                 import onnxruntime as ort  # type: ignore
             except ImportError as exc:
@@ -109,6 +113,9 @@ class PlatformAdapter:
                 )
             if backend == "tensorrt":
                 details["jetson_runtime_check"] = True
+                self._prepare_model_artifact(job, repo_root, details)
+            if not model_path.exists():
+                raise NotFeasibleError(f"Modèle introuvable : {model_path}")
         return details
 
     def _preflight_platform(

@@ -1,3 +1,5 @@
+data_raw/
+runs/
 .local/
 
 __pycache__/

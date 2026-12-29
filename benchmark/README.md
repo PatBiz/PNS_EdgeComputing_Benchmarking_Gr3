@@ -140,8 +140,22 @@ threads = 4
 Les chemins de modèles sont relatifs à `benchmark/runner/`. Les variantes sont
 fusionnées avec `[program.defaults]` pour produire le `program` du `job.json`
 consommé par le runner. Les exports INT8/FP16 ou moteurs `.engine` déclarés mais
-absents ne sont pas retirés du plan : le préflight produit un run
-`not_feasible` motivé.
+absents ne sont pas retirés du plan.
+
+### Jetson Orin / TensorRT
+
+Prérequis sur la cible : JetPack avec TensorRT (`trtexec` si disponible),
+`python3-libnvinfer` et PyTorch NVIDIA précompilé pour aarch64 (détails dans
+`benchmark/runner/README.md`). Au préflight d'une variante `backend =
+"tensorrt"`, le runner réutilise le `.engine` présent ou le génère
+automatiquement depuis l'ONNX/le `.pt` de `models/ball_yolo26n/` (FP32/FP16),
+hors mesures. Un moteur INT8 absent produit un run `not_feasible` motivé ; voir
+`TODO.md` racine pour le support INT8 réel.
+
+```sh
+./benchmark/run.sh --campaign benchmark/campaigns/jetson_orin/config.toml --dry-run
+./benchmark/run.sh --campaign benchmark/campaigns/jetson_orin/config.toml
+```
 
 ## Résultats
 

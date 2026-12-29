@@ -22,6 +22,22 @@ class JetsonOrinAdapter(JetsonAdapter):
     accepted_targets = ("jetson_orin", "jetson")
     expected_model_substrings = ("jetson", "orin")
 
+    def _prepare_model_artifact(
+        self, job, repo_root: Path, details: dict[str, Any]
+    ) -> None:
+        model_cfg = job.program.model
+        if model_cfg.backend != "tensorrt":
+            return
+        from .tensorrt import ensure_tensorrt_engine
+
+        info = ensure_tensorrt_engine(
+            model_cfg.resolved_path(repo_root),
+            imgsz=int(model_cfg.imgsz),
+            precision=str(model_cfg.precision),
+            half=bool(model_cfg.half),
+        )
+        details.update(info)
+
     def _preflight_platform(
         self, job, repo_root: Path, details: dict[str, Any]
     ) -> None:
