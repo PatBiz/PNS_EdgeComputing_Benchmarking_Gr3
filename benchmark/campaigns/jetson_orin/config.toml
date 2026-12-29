@@ -1,6 +1,6 @@
 schema_version = 1
 name = "reference"
-description = "Campagne de référence jetson_orin : rejeu hors-ligne de dataset/images/val (GPU, TensorRT)."
+description = "Campagne de référence jetson_orin : rejeu hors-ligne de dataset/images/val (CPU, ONNX)."
 
 source_dir = "dataset/images/val"
 repetitions = 5
@@ -9,13 +9,13 @@ seed = 42
 [target]
 name = "jetson_orin"
 transport = "ssh"
-host = "jetson-orin.local"
-user = "jetson"
+host = "192.168.55.1"
+user = "admin"
 port = 22
-remote_dir = "/home/jetson/Benchmarking_Gr3"
+remote_dir = "/home/admin/PNS_EdgeComputing_Benchmarking_Gr3"
 ssh_connect_timeout_s = 10
 run_timeout_s = 3600
-sync_inputs = true
+sync_inputs = false
 cleanup_remote = false
 
 [run]
@@ -34,8 +34,8 @@ p_idle_w = 0.0
 
 [platform]
 # Adapter selon le mode nvpmodel disponible sur la carte Orin Nano 4 Go.
-power_mode = 0
-jetson_clocks = true
+# power_mode = 0
+jetson_clocks = false
 
 [program.defaults.preprocess]
 grayscale = false
@@ -71,58 +71,21 @@ host = "127.0.0.1"
 port = 5005
 topic = "edge/ball/alert"
 
-# Moteurs TensorRT générés sur la Jetson (non versionnés). En leur absence,
-# le préflight produit un run not_feasible motivé.
+# Modèles ONNX CPU pour test sur Jetson.
 [[variants]]
-id = "yolo26n_tensorrt_fp32_320"
-path = "models/ball_yolo26n/ball_yolo26n_320_fp32.engine"
-backend = "tensorrt"
+id = "yolo26n_onnx_cpu_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_fp32.onnx"
+backend = "onnx"
 precision = "fp32"
-device = "cuda:0"
+device = "cpu"
 imgsz = 320
 threads = 4
 
 [[variants]]
-id = "yolo26n_tensorrt_fp16_320"
-path = "models/ball_yolo26n/ball_yolo26n_320_fp16.engine"
-backend = "tensorrt"
-precision = "fp16"
-device = "cuda:0"
-imgsz = 320
-threads = 4
-
-[[variants]]
-id = "yolo26n_tensorrt_int8_320"
-path = "models/ball_yolo26n/ball_yolo26n_320_int8.engine"
-backend = "tensorrt"
-precision = "int8"
-device = "cuda:0"
-imgsz = 320
-threads = 4
-
-[[variants]]
-id = "yolo26n_tensorrt_fp32_640"
-path = "models/ball_yolo26n/ball_yolo26n_640_fp32.engine"
-backend = "tensorrt"
+id = "yolo26n_onnx_cpu_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_fp32.onnx"
+backend = "onnx"
 precision = "fp32"
-device = "cuda:0"
-imgsz = 640
-threads = 4
-
-[[variants]]
-id = "yolo26n_tensorrt_fp16_640"
-path = "models/ball_yolo26n/ball_yolo26n_640_fp16.engine"
-backend = "tensorrt"
-precision = "fp16"
-device = "cuda:0"
-imgsz = 640
-threads = 4
-
-[[variants]]
-id = "yolo26n_tensorrt_int8_640"
-path = "models/ball_yolo26n/ball_yolo26n_640_int8.engine"
-backend = "tensorrt"
-precision = "int8"
-device = "cuda:0"
+device = "cpu"
 imgsz = 640
 threads = 4

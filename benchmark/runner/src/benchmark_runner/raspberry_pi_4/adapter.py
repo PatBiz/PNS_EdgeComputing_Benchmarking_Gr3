@@ -1,5 +1,7 @@
 """Adaptateur Raspberry Pi 4 : CPU uniquement, pas de NPU ni de Hailo."""
 
+from __future__ import annotations
+
 from benchmark_runner.common.platform import RaspberryPiAdapter
 
 

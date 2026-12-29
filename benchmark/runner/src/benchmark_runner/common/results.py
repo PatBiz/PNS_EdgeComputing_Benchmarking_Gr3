@@ -1,5 +1,7 @@
 """Écriture standardisée des résultats d'un run sur la cible."""
 
+from __future__ import annotations
+
 import csv
 import json
 import os

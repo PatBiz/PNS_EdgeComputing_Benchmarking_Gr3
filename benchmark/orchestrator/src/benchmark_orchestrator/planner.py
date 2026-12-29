@@ -1,5 +1,7 @@
 """Génération déterministe et reprenable du plan de campagne."""
 
+from __future__ import annotations
+
 import copy
 import json
 import random

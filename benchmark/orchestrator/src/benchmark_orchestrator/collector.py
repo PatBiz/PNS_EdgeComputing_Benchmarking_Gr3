@@ -1,5 +1,7 @@
 """Collecte, validation des schémas et synthèse énergétique externe."""
 
+from __future__ import annotations
+
 import csv
 import json
 import math

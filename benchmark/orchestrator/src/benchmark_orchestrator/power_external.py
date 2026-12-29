@@ -1,5 +1,7 @@
 """Import et alignement d'une trace de wattmètre externe sur meta.json."""
 
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path

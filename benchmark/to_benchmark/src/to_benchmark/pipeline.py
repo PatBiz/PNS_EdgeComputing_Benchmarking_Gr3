@@ -1,5 +1,7 @@
 """Pipeline complet et instrumenté : pré-processing → détection → post-processing."""
 
+from __future__ import annotations
+
 import time
 from dataclasses import dataclass
 from pathlib import Path

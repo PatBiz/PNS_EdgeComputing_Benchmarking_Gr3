@@ -1,5 +1,7 @@
 """Worker du programme benchmarké, exécuté dans le venv ``to_benchmark``."""
 
+from __future__ import annotations
+
 import argparse
 import os
 import sys

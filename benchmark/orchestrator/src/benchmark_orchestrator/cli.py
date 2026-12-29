@@ -1,5 +1,7 @@
 """Interface en ligne de commande de l'orchestrateur de benchmark."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import re

@@ -1,5 +1,7 @@
 """Configuration TOML des campagnes de benchmark (cible, variantes, exécution)."""
 
+from __future__ import annotations
+
 import copy
 import re
 import tomllib
@@ -156,12 +158,19 @@ def _build_variant_program(
             )
     else:  # jetson_orin
         if backend == "onnx":
-            if "CUDAExecutionProvider" not in providers:
-                raise ValueError(
-                    f"Variante {variant['id']!r} : CUDAExecutionProvider requis pour "
-                    "ONNX sur Jetson"
-                )
             if device in (None, "cpu"):
+                if "CPUExecutionProvider" not in providers:
+                    raise ValueError(
+                        f"Variante {variant['id']!r} : CPUExecutionProvider requis pour "
+                        "ONNX CPU sur Jetson"
+                    )
+                model["device"] = "cpu"
+            else:
+                if "CUDAExecutionProvider" not in providers:
+                    raise ValueError(
+                        f"Variante {variant['id']!r} : CUDAExecutionProvider requis pour "
+                        "ONNX GPU sur Jetson"
+                    )
                 model["device"] = "cuda:0"
         elif backend in {"tensorrt", "ultralytics"} and device == "cpu":
             raise ValueError(

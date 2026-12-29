@@ -1,5 +1,7 @@
 """Critères de stabilisation du warmup (fenêtre glissante de 60 s)."""
 
+from __future__ import annotations
+
 from collections import deque
 
 

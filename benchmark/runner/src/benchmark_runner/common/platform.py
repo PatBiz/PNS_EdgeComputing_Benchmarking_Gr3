@@ -1,5 +1,7 @@
 """Interface d'adaptation matérielle pour les runners cibles."""
 
+from __future__ import annotations
+
 import importlib.util
 import os
 import platform
@@ -243,16 +245,3 @@ class JetsonAdapter(PlatformAdapter):
         self, job, repo_root: Path, details: dict[str, Any]
     ) -> None:
         details["backend_target"] = "gpu"
-        if job.program.model.backend == "onnx":
-            try:
-                import onnxruntime as ort  # type: ignore
-
-                available = ort.get_available_providers()
-            except ImportError as exc:
-                raise NotFeasibleError("onnxruntime indisponible") from exc
-            choices = set(available)
-            if "CUDAExecutionProvider" not in choices and not _allow_mismatch():
-                raise NotFeasibleError(
-                    "Backend onnx sur Jetson : CUDAExecutionProvider indisponible "
-                    f"(providers disponibles : {available})"
-                )

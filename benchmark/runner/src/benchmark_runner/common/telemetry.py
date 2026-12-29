@@ -1,5 +1,7 @@
 """Télémétrie matérielle bas-coût (sysfs, /proc, vcgencmd)."""
 
+from __future__ import annotations
+
 import glob
 import os
 import platform

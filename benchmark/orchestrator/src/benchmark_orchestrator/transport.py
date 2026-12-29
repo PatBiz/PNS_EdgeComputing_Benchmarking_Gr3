@@ -1,5 +1,7 @@
 """Transport des jobs et résultats : local ou SSH/SCP/rsync."""
 
+from __future__ import annotations
+
 import json
 import os
 import shlex

@@ -1,6 +1,8 @@
 """Prétraitement de l'image, configurable par profil de modèle."""
 
 
+from __future__ import annotations
+
 import cv2
 import numpy as np
 

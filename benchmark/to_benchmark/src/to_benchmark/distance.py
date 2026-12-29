@@ -11,6 +11,8 @@ La distance horizontale depuis l'origine de ``base_footprint`` est la métrique
 officielle ; les autres grandeurs restent disponibles pour le débogage.
 """
 
+from __future__ import annotations
+
 import math
 from dataclasses import dataclass
 

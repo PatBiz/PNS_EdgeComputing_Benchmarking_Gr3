@@ -5,6 +5,8 @@ champs nécessaires au préflight et au transport. Le processus benchmarké
 reconstruit ensuite son propre ``ProgramConfig`` dans son environnement dédié.
 """
 
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass, field
 from pathlib import Path

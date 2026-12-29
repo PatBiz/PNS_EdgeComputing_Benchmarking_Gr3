@@ -5,6 +5,8 @@ effectués à l'exécution, afin de ne pas casser l'import du paquet runner sur 
 autres plateformes.
 """
 
+from __future__ import annotations
+
 from typing import Any
 from pathlib import Path
 

@@ -6,20 +6,18 @@ build-backend = "setuptools.build_meta"
 name = "to_benchmark"
 version = "0.1.0"
 description = "Programme benchmarké : prétraitement, détection de balle, distance et alerte."
-requires-python = ">=3.13"
+requires-python = ">=3.8"
 dependencies = [
     "numpy",
     "opencv-python-headless",
 ]
 
 [project.optional-dependencies]
-onnx = ["onnxruntime>=1.20.0"]
-ultralytics = ["ultralytics", "torch>=2.6"]
-tensorrt = ["tensorrt", "ultralytics", "torch>=2.6"]
+onnx = ["onnxruntime>=1.19.0"]
+ultralytics = ["ultralytics", "torch>=2.1"]
+tensorrt = ["tensorrt", "ultralytics", "torch>=2.1"]
 mqtt = ["paho-mqtt"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-
-[tool.setuptools.packages.find]
-where = ["src"]
+packages = ["to_benchmark"]

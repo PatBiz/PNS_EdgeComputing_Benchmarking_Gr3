@@ -1,5 +1,7 @@
 """Schéma de configuration du programme benchmarké (modèle, pipeline, distance)."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path

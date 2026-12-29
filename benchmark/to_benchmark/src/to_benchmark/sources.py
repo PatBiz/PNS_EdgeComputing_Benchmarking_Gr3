@@ -1,5 +1,7 @@
 """Sources d'images : dossier (préchargé en RAM), vidéo, caméra, Picamera2."""
 
+from __future__ import annotations
+
 import glob
 import os
 

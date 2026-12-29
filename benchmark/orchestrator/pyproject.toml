@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "benchmark_orchestrator"
 version = "0.1.0"
 description = "Orchestrateur hôte des campagnes de benchmark (transport, collecte, analyse)."
-requires-python = ">=3.9"
+requires-python = ">=3.8"
 dependencies = []
 
 [tool.setuptools]

@@ -1,5 +1,7 @@
 """Échantillonnage de puissance locale (rails sysfs INA3221 / INA2xx)."""
 
+from __future__ import annotations
+
 import csv
 import glob
 import os

@@ -141,7 +141,10 @@ ensure_local_venv() {
         } | sha256sum | awk '{print $1}'
     )"
 
-    if [[ -f "$venv_dir/.project-stamp" && -x "$venv_dir/bin/python" ]] &&
+    local venv_python="$venv_dir/bin/python"
+    [[ -f "$venv_python" ]] || venv_python="$venv_dir/Scripts/python.exe"
+
+    if [[ -f "$venv_dir/.project-stamp" && -f "$venv_python" ]] &&
         [[ "$(cat "$venv_dir/.project-stamp")" == "$stamp" ]]; then
         return 0
     fi
@@ -150,11 +153,17 @@ ensure_local_venv() {
         "${venv_dir#"$REPO_ROOT"/}" "$py_ver" "${extras:-aucun}" >&2
     rm -rf "$venv_dir"
     "$python_bin" -m venv "$venv_dir"
+    venv_python="$venv_dir/bin/python"
+    [[ -f "$venv_python" ]] || venv_python="$venv_dir/Scripts/python.exe"
+    if [[ ! -f "$venv_python" ]]; then
+        echo "ERROR: python exécutable introuvable dans venv $venv_dir" >&2
+        return 1
+    fi
     local spec="$component_abs"
     if [[ -n "$extras" ]]; then
         spec="${component_abs}[${extras}]"
     fi
-    "$venv_dir/bin/python" -m pip install --disable-pip-version-check -q -e "$spec"
+    "$venv_python" -m pip install --disable-pip-version-check -q "$spec"
     printf '%s\n' "$stamp" > "$venv_dir/.project-stamp"
 }
 
@@ -163,10 +172,10 @@ require_python_313() {
     local python_bin=$1
     "$python_bin" - <<'PY'
 import sys
-if sys.version_info < (3, 13):
+if sys.version_info < (3, 8):
     raise SystemExit(
-        f"Python >= 3.13 requis (détecté : {sys.version.split()[0]}). "
-        "Définir PYTHON_BIN vers un interpréteur 3.13+."
+        f"python >= 3.9 requis (détecté : {sys.version.split()[0]}). "
+        "Définir PYTHON_BIN vers un interpréteur 3.9."
     )
 PY
 }
@@ -176,10 +185,10 @@ PY
 require_python_313 "$PYTHON_BIN" 2>/dev/null || {
     "$PYTHON_BIN" - <<'PY' || true
 import sys
-if sys.version_info < (3, 13):
+if sys.version_info < (3, 8):
     print(
-        f"Erreur : Python >= 3.13 requis (détecté : {sys.version.split()[0]}). "
-        "Définir PYTHON_BIN vers un interpréteur 3.13+.",
+        f"Erreur : python >= 3.9 requis (détecté : {sys.version.split()[0]}). "
+        "Définir PYTHON_BIN vers un interpréteur 3.9.",
         file=sys.stderr,
     )
 PY
@@ -189,10 +198,22 @@ PY
 ORCH_VENV="$REPO_ROOT/benchmark/orchestrator/.venv"
 ensure_local_venv "benchmark/orchestrator" "$ORCH_VENV" "" "$PYTHON_BIN"
 
+get_venv_python() {
+    local venv_path=$1
+    if [[ -f "$venv_path/bin/python" ]]; then
+        echo "$venv_path/bin/python"
+    elif [[ -f "$venv_path/Scripts/python.exe" ]]; then
+        echo "$venv_path/Scripts/python.exe"
+    else
+        echo "ERROR: python not found in venv $venv_path" >&2
+        return 1
+    fi
+}
+
 # 3. Lecture de la campagne avec le Python de l'orchestrateur : cible et extras.
 meta="$(
     PYTHONPATH="$REPO_ROOT/benchmark/orchestrator/src" \
-        "$ORCH_VENV/bin/python" - "$campaign_abs" <<'PY'
+        "$(get_venv_python "$ORCH_VENV")" - "$campaign_abs" <<'PY'
 import shlex
 import sys
 
@@ -250,7 +271,7 @@ if [[ $dry_run -eq 0 ]]; then
         printf '[ssh] préparation des venvs sur %s (extras runner=%s, to_benchmark=%s)\n' \
             "$ssh_target" "${RUNNER_EXTRAS:-aucun}" "${BENCH_EXTRAS:-aucun}" >&2
         ssh "${ssh_opts[@]}" "$ssh_target" bash -s -- \
-            "$REMOTE_DIR" "$PYTHON_BIN" "$RUNNER_EXTRAS" "$BENCH_EXTRAS" <<'REMOTE'
+            "$REMOTE_DIR" "python3.8" "$RUNNER_EXTRAS" "$BENCH_EXTRAS" <<'REMOTE'
 set -euo pipefail
 REMOTE_DIR=$1
 PYTHON_BIN=$2
@@ -259,8 +280,8 @@ BENCH_EXTRAS=$4
 
 cd "$REMOTE_DIR"
 PY_VER="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
-"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 13) else 1)' || {
-    echo "Erreur : Python >= 3.13 requis sur la cible (détecté $PY_VER)" >&2
+"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' || {
+    echo "Erreur : python >= 3.9 requis sur la cible (détecté $PY_VER)" >&2
     exit 2
 }
 
@@ -283,12 +304,13 @@ install_target_venv() {
     fi
     echo "[venv] préparation : $venv (Python $PY_VER, extras=${extras:-aucun})" >&2
     rm -rf "$venv"
-    "$PYTHON_BIN" -m venv "$venv"
+    "$PYTHON_BIN" -m venv --system-site-packages "$venv"
+    "$venv/bin/python" -m pip install --disable-pip-version-check -q --upgrade "pip<25.1" "setuptools<75.4" wheel
     local spec="$component"
     if [[ -n "$extras" ]]; then
         spec="${component}[${extras}]"
     fi
-    "$venv/bin/python" -m pip install --disable-pip-version-check -q -e "$spec"
+    "$venv/bin/python" -m pip install --disable-pip-version-check -q "$spec"
     printf '%s\n' "$stamp" > "$venv/.project-stamp"
 }
 
@@ -304,5 +326,5 @@ fi
 
 # 5. Lancement de l'orchestrateur (il ne fait qu'orchestrer : plan, transport,
 # lancement et collecte, sans aucune installation).
-exec "$ORCH_VENV/bin/python" -m benchmark_orchestrator.cli run \
+exec "$(get_venv_python "$ORCH_VENV")" -m benchmark_orchestrator.cli run \
     --config "$campaign_abs" "${extra_args[@]}"

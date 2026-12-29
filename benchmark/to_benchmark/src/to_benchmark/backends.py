@@ -1,6 +1,8 @@
 """Backends d'inférence interchangeables, sélectionnés par configuration."""
 
 
+from __future__ import annotations
+
 import numpy as np
 
 from .config import ModelConfig
