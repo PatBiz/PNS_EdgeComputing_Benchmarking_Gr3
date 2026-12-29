@@ -2,34 +2,53 @@
 
 ## Contexte
 
-Les scripts de benchmarking (`generate_tensorrt_engines.py`, `generate_tensorrt_engines.sh`, `run_jetson_benchmark.sh`) ainsi que les fichiers de configuration JSON ont été développés avec l'assistance de Claude (Anthropic).
+Les scripts de benchmarking Jetson Orin Nano initialement développés avec
+l'assistance de Claude (Anthropic) — génération de moteurs TensorRT, lancement
+des benchmarks, matrices de configuration — ont été intégrés et adaptés à la
+nouvelle architecture du dépôt (`benchmark/orchestrator`, `benchmark/runner`,
+`benchmark/to_benchmark`).
 
 ## Processus de développement
 
-### Étape 1: Exploration et test manuel
-- Les fonctions, commandes et approches ont d'abord été **sélectionnées et paramétrées** et **testées à la main** directement sur la Jetson Orin Nano
-- Vérification de la faisabilité et du bon fonctionnement de chaque étape
-- Identification des dépendances et des configurations nécessaires
+### Étape 1 : exploration et tests manuels
+- Les fonctions, commandes et approches ont d'abord été sélectionnées,
+  paramétrées et testées à la main sur la Jetson Orin Nano.
+- Vérification de la faisabilité et du bon fonctionnement de chaque étape.
+- Identification des dépendances JetPack/TensorRT/PyTorch nécessaires.
 
-### Étape 2: Fourniture à Claude
-- Une fois les commandes validées et testées et fonctionnels, la suite complète a été fournie à Claude
-- Spécification des exigences pour chaque script (structure, fonctionnalités, messages informatifs)
+### Étape 2 : fourniture à Claude
+- Une fois les commandes validées et fonctionnelles, la suite complète a été
+  fournie à Claude.
+- Spécification des exigences pour chaque script (structure, fonctionnalités,
+  messages informatifs).
 
-### Étape 3: Génération des scripts
-Claude a rédigé et structuré les fichiers suivants de manière propre et dédiée:
-- **`generate_tensorrt_engines.py`**: Script Python pour générer les fichiers TensorRT .engine
-- **`generate_tensorrt_engines.sh`**: Script shell pour l'alternative de génération via trtexec
-- **`run_jetson_benchmark.sh`**: Script principal de lancement des benchmarks avec menu interactif
-- **`benchmark/configs/benchmark_matrix_*.json`**: Fichiers de configuration pour les différents backends
+### Étape 3 : génération et intégration
+Claude a rédigé et structuré les scripts et configurations initiaux :
+- génération des fichiers TensorRT `.engine` via Ultralytics et `trtexec` ;
+- lancement des benchmarks Jetson CPU / GPU / TensorRT ;
+- matrices de configuration JSON associées.
+
+Lors de l'intégration sur `chore/repo-cleanup`, ces éléments ont été adaptés :
+- la génération des `.engine` est désormais réalisée par le préflight du runner
+  Jetson (`benchmark_runner/jetson_orin/tensorrt.py`) si le moteur est absent ;
+- les configurations Jetson sont portées par
+  `benchmark/campaigns/jetson_orin/config.toml` (variantes TensorRT) ;
+- le lancement passe par `benchmark/run.sh` et l'orchestrateur ;
+- les résultats historiques et les scripts racine obsolètes n'ont pas été
+  conservés ;
+- le support INT8 reste à faire et est documenté dans `TODO.md`.
 
 ## Résultat
 
-Les scripts sont:
-- ✅ Bien structurés et faciles à maintenir
-- ✅ Documentés avec des commentaires clairs
-- ✅ Testés et validés sur la Jetson Orin Nano
-- ✅ Prêts pour la réutilisation et la reproductibilité
+- Génération/préparation des moteurs TensorRT intégrée au runner, testée sans
+  GPU au moyen de mocks.
+- Documentation des prérequis Jetson/TensorRT dans `benchmark/runner/README.md`
+  et `benchmark/README.md`.
+- Prérequis et étapes pour un support INT8 réel listés dans `TODO.md`.
 
 ## Notes pour le rapport
- 
-Cette approche collaborative (test manuel → formalisation avec IA) a permis de créer des scripts robustes qui capturent exactement les étapes nécessaires pour le benchmarking sur Jetson, sans supposition sur des détails qui auraient pu être erronés.
+
+Cette approche collaborative (test manuel → formalisation avec IA, puis
+intégration dans l'architecture du benchmark) a permis de capturer les étapes
+nécessaires au benchmarking sur Jetson sans supposition sur des détails
+matériels.

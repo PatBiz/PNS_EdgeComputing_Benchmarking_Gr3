@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "benchmark_runner"
+version = "0.1.0"
+description = "Runner de benchmark cible : socle commun et sous-modules par plateforme."
+requires-python = ">=3.8"
+dependencies = []
+
+[project.optional-dependencies]
+onnx = ["onnxruntime>=1.19.0"]
+ultralytics = ["ultralytics", "torch>=2.1"]
+tensorrt = ["tensorrt", "ultralytics", "torch>=2.1"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["benchmark_runner", "benchmark_runner.jetson_orin", "benchmark_runner.raspberry_pi_4", "benchmark_runner.raspberry_pi_5", "benchmark_runner.common"]

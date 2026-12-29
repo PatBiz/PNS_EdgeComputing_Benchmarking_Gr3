@@ -1,3 +1,8 @@
 data_raw/
 runs/
-_pycache_
+.local/
+
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/

@@ -1,0 +1,12 @@
+# Environnements Python générés par benchmark/run.sh
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Résultats collectés côté hôte (seul .gitkeep est versionné)
+result/*
+!result/.gitkeep
+
+# Moteurs TensorRT générés sur la cible
+*.engine

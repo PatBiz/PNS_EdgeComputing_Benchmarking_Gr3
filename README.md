@@ -1,115 +1,157 @@
-# PNS_EdgeComputing_Benchmarking_Gr3
+# Benchmarking - Détection de balle de tennis
 
-## 2 – Workload (modèle + données)
+Benchmark de plateformes edge pour déployer un modèle **YOLO26n** de détection de
+balle de tennis sur une caméra alimentée par batterie, avec des exigences de
+réactivité, d'autonomie et de qualité de détection.
 
-Modèle : YOLO 26n, entraîné ou affiné sur la balle.
-Dataset : set de photos prise entre 0,5 et 2 m, sous plusieurs éclairages et sur plusieurs fonds.
-Garde un jeu de calibration séparé du jeu de test pour la quantification, sinon l'accuracy est surestimée.
-Fixe et documente le prétraitement : méthode de redimensionnement, normalisation, ordre des canaux de couleur.
-Utilise un flux enregistré puis rejoué identique sur chaque matériel. La caméra en direct sert uniquement à mesurer l'étape capteur.
+Le protocole complet (exigences, métriques, phases de mesure, analyse et rapport)
+est décrit dans [`docs/protocol.md`](docs/protocol.md).
 
-## 3 – Variables
+## Plateformes comparées
 
-Fixées : architecture du modèle, dataset, prétraitement, nombre de runs, boîtier.
-Variées : plateforme (parmi Pi 4/5, Jetson Orin), précision (FP32/FP16/INT8), résolution d'entrée (par ex. 320 / 640), mode d'alimentation, distance de la balle et température ambiante (17 / 40 °C).
+| Plateforme                              | Format(s) visé(s)              | Inférence | Runtime                                   |
+|-----------------------------------------|--------------------------------|-----------|-------------------------------------------|
+| Raspberry Pi 4                          | FP32, INT8 (FP16 si supporté)  | CPU       | ONNX Runtime (`CPUExecutionProvider` / `XNNPACKExecutionProvider`) |
+| Raspberry Pi 5                          | FP32, INT8 (FP16 si supporté)  | CPU       | ONNX Runtime (`CPUExecutionProvider` / `XNNPACKExecutionProvider`) |
+| Jetson Orin Nano 4 Go (reComputer J401) | FP16, INT8 (FP32 en référence) | GPU       | TensorRT                                  |
 
-## 4 – Metrics : prends les définitions du cours (slide 25) et précise toujours les deux timestamps de chaque latence. Pour toi :
+Les Raspberry Pi sont **CPU uniquement** (pas de NPU, pas de Hailo). Le backend
+Hailo est hors périmètre.
 
-latence de bout en bout et latence du pipeline (p50/p95/p99), avec le temps de chaque étage ;
-FPS soutenu et images perdues ;
-puissance au repos et en charge, mJ par image ;
-recall/mAP mesurés sur le matériel, avec la perte par rapport à FP32 ;
-température et fréquence CPU/accélérateur, RAM maximale.
+## Exigences principales
 
- ## 5 – Setup
+| Exigence                           | Valeur                          | Type                    |
+|------------------------------------|---------------------------------|-------------------------|
+| Réactivité bout en bout (p95)      | ≤ 500 ms (objectif : ≤ 200 ms)  | Éliminatoire / Objectif |
+| Autonomie sur LiPo 11,1 V 1800 mAh | ≥ 20 min (marge visée : 25 min) | Éliminatoire            |
+| Stabilité thermique à 40 °C        | throttling < 85 %               | Objectif                |
+| Recall à 0,5–2 m                   | ≥ 80 %                          | Éliminatoire            |
 
-Wattmètre USB-C ou DC -Jack comme référence,.
-Même alimentation, mêmes câbles, même port USB 3. Gouverneur et mode d'alimentation fixés. Services inutiles arrêtés.
+Les configurations qui passent ces éliminatoires sont classées par énergie par image
+(mJ/image), marge de latence, FPS soutenu, robustesse de la qualité après
+quantification et complexité de mise en œuvre. Voir
+[`docs/protocol.md`](docs/protocol.md) pour les détails.
 
+## Architecture du benchmark
 
-## 6 – Measure
+Tout le benchmark est regroupé sous [`benchmark/`](benchmark/README.md), avec
+quatre couches aux responsabilités séparées :
 
-60 s au repos d'abord, puis préchauffage, puis au moins 10 min par configuration. Garde tous les échantillons.
-Utilise un timer monotone (time.perf_counter) et horodate chaque étage. Aligne les timestamps avec la trace de puissance.
-Pour la latence de bout en bout (de l'événement physique à la décision), fais apparaître un repère visible par la caméra à un instant connu : une LED qui s'allume, ou une balle affichée sur un écran avec son timestamp.
-Mélange l'ordre des runs entre plateformes pour éviter les biais de dérive.
-
-## 7 – Analyze
-
-5 répétitions par configuration, résumées en médiane + IQR. Trace la CDF de la latence et des boîtes à moustaches.
-Rejette toute configuration sous ton seuil de qualité.
-Construis les abaques :
-recall en fonction de la distance (0,5 - 2 m), une courbe par plateforme et par résolution ;
-latence p95 en fonction de la résolution d'entrée, avec une ligne à 200 ms ;
-FPS et température en fonction du temps à 40 °C (throttling).
-Lis ensuite les abaques à l'envers : pars de tes exigences et liste les configurations faisables.
-
-## Affinage du modèle (YOLO26n → balle de tennis)
-
-1. Télécharger le dataset Mendeley « Object Detection - Tennis Ball » (CC BY 4.0, DOI 10.17632/ppr8rdw98w.2) avec le bouton « Download All », puis le décompresser dans `data_raw/mendeley/`.
-2. Convertir en dataset YOLO 1 classe (train/val) :
-   `python prepare_dataset.py --src data_raw/mendeley --out datasets/ball`
-3. Affiner :
-   `python train_ball.py --data datasets/ball/ball.yaml`
-   (test rapide : `--epochs 3 --imgsz 320`)
-4. Résultat : `models/ball_yolo26n.pt` + métriques dans `models/ball_yolo26n.json`, courbes dans `runs/train/ball_yolo26n/`.
-5. Tester : `python detect_ball.py --backend ultralytics --model models/ball_yolo26n.pt --source 0 --imgsz 320 --show`
-
-Les jeux de calibration INT8 et de test viennent de nos propres images (caméra de la plateforme), jamais du dataset public.
-
-## Dépendances pour TensorRT (Jetson)
-
-### Pour générer les fichiers `.engine` depuis ONNX
-
-1. TensorRT est installé via JetPack (commande: `apt install tensorrt`)
-2. Générer les engines avec le script fourni:
-   ```bash
-   cd ~/Documents/PNS_EdgeComputing_Benchmarking_Gr3
-   bash generate_tensorrt_engines.sh
-   ```
-   Les fichiers `.engine` seront générés dans `models/`
-
-### Pour exécuter les benchmarks TensorRT
-
-Deux dépendances Python manquantes sur Jetson JetPack doivent être installées :
-
-#### 1. Bindings Python de TensorRT
-
-```bash
-sudo apt install python3-libnvinfer
+```text
+.
+├── benchmark/
+│   ├── campaigns/             # un TOML par plateforme (cible + variantes + run)
+│   │   ├── raspberry_pi_4/config.toml
+│   │   ├── raspberry_pi_5/config.toml
+│   │   └── jetson_orin/config.toml
+│   ├── orchestrator/          # orchestrateur hôte (plan, SSH, collecte, analyse)
+│   ├── runner/                # runners cible (socle commun + sous-modules plateforme)
+│   │   └── models/ball_yolo26n/
+│   ├── to_benchmark/          # programme benchmarké (mesures t1 → t4)
+│   ├── result/                # résultats hôte : <cible>/<campagne>/
+│   ├── run.sh                 # point d'entrée unique (validation + venvs)
+│   └── README.md
+├── dataset/                   # jeu YOLO (150 images, 1 classe `ball`)
+├── training/                  # fine-tuning de YOLO26n
+└── docs/                      # protocole et rapport final
 ```
 
-#### 2. PyTorch (gestion mémoire GPU et contextes CUDA)
+1. **Campagnes** `benchmark/campaigns/<plateforme>/config.toml` : la cible
+   (`[target]`), les paramètres d'exécution (`[run]`, `[platform]`), les valeurs
+   par défaut du programme (`[program.defaults.*]`) et les variantes de modèle
+   (`[[variants]]`).
+2. **Orchestrateur hôte** [`benchmark/orchestrator/`](benchmark/orchestrator/README.md)
+   (bibliothèque standard uniquement) : plan de campagne déterministe, transport
+   SSH/rsync (ou local), reprise sans rejouer les runs terminés, validation et
+   agrégation des résultats dans `benchmark/result/<cible>/<campagne>/`.
+3. **Runner cible** [`benchmark/runner/`](benchmark/runner/README.md) : paquet
+   unique `benchmark_runner` avec un socle `common` et des sous-modules
+   `raspberry_pi_4`, `raspberry_pi_5`, `jetson_orin` (préflight, gouverneur ou
+   `nvpmodel`, warmup, télémétrie, puissance). Il lance le processus benchmarké
+   dans le venv séparé de `to_benchmark` et n'importe jamais ce dernier.
+4. **Programme benchmarké** [`benchmark/to_benchmark/`](benchmark/to_benchmark/README.md) :
+   prétraitement, détection et post-processing incluant la distance horizontale,
+   la confirmation et l'alerte, avec mesures `t1 → t4` internes au processus. Le
+   benchmark rejoue uniquement le jeu de validation `dataset/images/val/`
+   préchargé en RAM, sans caméra réelle.
 
-PyTorch fournit l'accélération GPU pour TensorRT. Il gère correctement les contextes CUDA et évite les erreurs de cleanup.
+`benchmark/run.sh` est l'unique gestionnaire des environnements : il crée ou
+répare `benchmark/orchestrator/.venv`, `benchmark/runner/.venv` et
+`benchmark/to_benchmark/.venv` selon des empreintes SHA-256 (pyproject, version
+Python, extras requis par la campagne). Les extras (`onnx`, `ultralytics`,
+`tensorrt`, `mqtt`) ne sont installés que si la campagne les exige.
 
-**Pour JetPack 5.1.1 avec Python 3.8 (Jetson Orin Nano):**
+## Démarrage rapide
 
-```bash
-# Télécharger la version NVIDIA pré-compilée
-cd ~/Downloads
-wget https://developer.download.nvidia.cn/compute/redist/jp/v512/pytorch/torch-2.1.0a0+41361538.nv23.06-cp38-cp38-linux_aarch64.whl
+### 1. Entraîner / affiner le modèle
 
-# Installer PyTorch avec GPU support
-pip install ./torch-2.1.0a0+41361538.nv23.06-cp38-cp38-linux_aarch64.whl
+Prérequis : Python ≥ 3.13.
 
-# Installer TorchVision compatible (sans dependencies additionnelles)
-pip install torchvision==0.16.0 --no-deps
+```sh
+./training/run.sh
+
+# Test rapide
+./training/run.sh --epochs 3 --imgsz 320
 ```
 
-#### 3. Vérifier l'installation
+Le script crée un venv dans `training/.venv`, installe les dépendances déclarées
+dans `training/pyproject.toml` et écrit les sorties dans `training/out/`
+(poids, métriques JSON, courbes). Sans GPU NVIDIA, l'entraînement tourne sur CPU
+et peut être lent.
 
-```bash
-python3 -c "import torch; print('GPU available:', torch.cuda.is_available())"
+> [!IMPORTANT]
+> Les jeux de calibration INT8 et de test proviennent de nos propres images (caméra
+> de la plateforme), jamais du dataset public. Ils ne doivent pas recouper le jeu
+> d'entraînement. Les poids actuels sont entraînés sur des images **RGB brutes** ;
+> le prétraitement par défaut des campagnes est donc RGB brut (`grayscale: false`,
+> `filter: "none"`, `color_order: "rgb"`). Une variante filtrée (Laplacien) exige
+> des poids entraînés sur ces images filtrées (voir le protocole).
+
+### 2. Lancer une campagne de benchmark
+
+Sur le PC hôte, adapter l'hôte SSH dans le TOML de la plateforme
+(`benchmark/campaigns/<plateforme>/config.toml`) puis utiliser le point d'entrée
+unique :
+
+```sh
+# Voir le plan sans exécuter ni préparer les venvs cible
+./benchmark/run.sh --campaign benchmark/campaigns/raspberry_pi_5/config.toml --dry-run
+
+# Exécuter la campagne (une plateforme à la fois)
+./benchmark/run.sh --campaign benchmark/campaigns/raspberry_pi_5/config.toml
+
+# Même campagne en local (développement / validation de bout en bout)
+./benchmark/run.sh --campaign benchmark/campaigns/raspberry_pi_5/config.toml --local
 ```
 
-Doit afficher: `GPU available: True`
+Les résultats bruts et la synthèse (`campaign_summary.json`) sont écrits dans
+`benchmark/result/<cible>/<campagne>/`. Voir le
+[README du benchmark](benchmark/README.md) et celui de
+[l'orchestrateur](benchmark/orchestrator/README.md) pour le détail des options
+(`--local`, `--replan`, `--force`, `analyze`, `energy`).
 
-#### 4. Lancer les benchmarks TensorRT
+Sur la cible, le runner peut aussi être appelé directement avec un `job.json` :
 
-```bash
-./run_jetson_benchmark.sh
-# Choix [1-4]: 3 (TensorRT)
+```sh
+./benchmark/runner/.venv/bin/python -m benchmark_runner.raspberry_pi_5 \
+  --job /chemin/job.json --out-dir /chemin/sortie
 ```
 
-**Note**: PyTorch avec support GPU est fourni par NVIDIA pré-compilé pour chaque version de JetPack. Ne pas utiliser `pip install torch` standard, qui n'inclut pas le support GPU pour aarch64.
+## Documentation
+
+- [`docs/protocol.md`](docs/protocol.md) : protocole de benchmarking complet
+- [`docs/README.md`](docs/README.md) : documentation et mise en place de Typst
+- [`docs/final-report/main.typ`](docs/final-report/main.typ) : rapport final (en cours de rédaction)
+- [`dataset/README.md`](dataset/README.md) : source, contenu et production du dataset
+- [`training/README.md`](training/README.md) : entraînement du modèle
+- [`benchmark/README.md`](benchmark/README.md) : vue d'ensemble et cycle d'une campagne
+- [`benchmark/orchestrator/README.md`](benchmark/orchestrator/README.md) : orchestrateur hôte
+- [`benchmark/runner/README.md`](benchmark/runner/README.md) : runners cible et spécificités plateformes
+- [`benchmark/to_benchmark/README.md`](benchmark/to_benchmark/README.md) : programme benchmarké
+
+## Contributeurs
+
+- Patrick Bizot
+- Alexandre Larguech
+- Gabriel Loirat
+- Dorian Reynier

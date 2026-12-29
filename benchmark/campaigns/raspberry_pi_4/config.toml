@@ -1,0 +1,132 @@
+schema_version = 1
+name = "reference"
+description = "Campagne de référence raspberry_pi_4 : rejeu hors-ligne de dataset/images/val (CPU, ONNX Runtime)."
+
+source_dir = "dataset/images/val"
+repetitions = 5
+seed = 42
+
+[target]
+name = "raspberry_pi_4"
+transport = "ssh"
+host = "raspberrypi4.local"
+user = "pi"
+port = 22
+remote_dir = "/home/pi/Benchmarking_Gr3"
+ssh_connect_timeout_s = 10
+run_timeout_s = 3600
+sync_inputs = true
+cleanup_remote = false
+
+[run]
+duration_s = 600.0
+warmup_min_iters = 50
+warmup_max_s = 90.0
+warmup_require_60s_stable = true
+execution_mode = "sequential"
+deadline_ms = 500.0
+telemetry_period_s = 0.5
+power_period_s = 0.05
+log_power = true
+save_predictions = true
+idle_duration_s = 0.0
+p_idle_w = 0.0
+
+[platform]
+governor = "performance"
+
+[program.defaults.preprocess]
+grayscale = false
+filter = "none"
+kernel_size = 3
+replicate_3ch = false
+normalize = "div255"
+layout = "nchw_float"
+color_order = "rgb"
+
+[program.defaults.postprocess]
+decode = "yolo_raw"
+conf = 0.25
+iou = 0.5
+classes = [0]
+confirm_n = 1
+
+[program.defaults.distance]
+ball_diameter_m = 0.067
+
+[program.defaults.distance.camera]
+forward_m = 0.0925
+y_m = -0.0015
+height_m = 0.1425
+pitch_deg = 28.0
+width_px = 640
+height_px = 480
+hfov_deg = 66.0
+
+[program.defaults.alert]
+mode = "none"
+host = "127.0.0.1"
+port = 5005
+topic = "edge/ball/alert"
+
+# Les exports INT8/FP16 sont déclarés conformément au protocole ; s'ils sont
+# absents, le préflight produit un run not_feasible motivé.
+[[variants]]
+id = "yolo26n_onnx_fp32_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_fp32.onnx"
+backend = "onnx"
+precision = "fp32"
+device = "cpu"
+imgsz = 320
+providers = ["XNNPACKExecutionProvider", "CPUExecutionProvider"]
+threads = 4
+
+[[variants]]
+id = "yolo26n_onnx_int8_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_int8.onnx"
+backend = "onnx"
+precision = "int8"
+device = "cpu"
+imgsz = 320
+providers = ["XNNPACKExecutionProvider", "CPUExecutionProvider"]
+threads = 4
+
+[[variants]]
+id = "yolo26n_onnx_fp16_320"
+path = "models/ball_yolo26n/ball_yolo26n_320_fp16.onnx"
+backend = "onnx"
+precision = "fp16"
+device = "cpu"
+imgsz = 320
+providers = ["XNNPACKExecutionProvider", "CPUExecutionProvider"]
+threads = 4
+
+[[variants]]
+id = "yolo26n_onnx_fp32_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_fp32.onnx"
+backend = "onnx"
+precision = "fp32"
+device = "cpu"
+imgsz = 640
+providers = ["XNNPACKExecutionProvider", "CPUExecutionProvider"]
+threads = 4
+
+[[variants]]
+id = "yolo26n_onnx_int8_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_int8.onnx"
+backend = "onnx"
+precision = "int8"
+device = "cpu"
+imgsz = 640
+providers = ["XNNPACKExecutionProvider", "CPUExecutionProvider"]
+threads = 4
+
+[[variants]]
+id = "yolo26n_onnx_fp16_640"
+path = "models/ball_yolo26n/ball_yolo26n_640_fp16.onnx"
+backend = "onnx"
+precision = "fp16"
+device = "cpu"
+imgsz = 640
+providers = ["XNNPACKExecutionProvider", "CPUExecutionProvider"]
+threads = 4
